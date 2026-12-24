@@ -1,0 +1,76 @@
+import cookieParser from "cookie-parser";
+import cors from "cors";
+import express from "express";
+import helmet from "helmet";
+import { env, normalizeHttpOrigin } from "./config/env.js";
+import { logger } from "./lib/logger.js";
+import { errorHandler } from "./middleware/error-handler.js";
+import { notFoundHandler } from "./middleware/not-found.js";
+import { requestIdMiddleware } from "./middleware/request-id.js";
+import { apiV1Routes } from "./routes/index.js";
+import { AppError } from "./shared/errors/app-error.js";
+import { httpStatus } from "./shared/utils/http.js";
+
+export const app: ReturnType<typeof express> = express();
+
+app.disable("x-powered-by");
+app.use(requestIdMiddleware);
+app.use((request, response, next) => {
+  const startedAt = process.hrtime.bigint();
+  response.on("finish", () => {
+    logger.info(
+      {
+        requestId: request.requestId,
+        method: request.method,
+        path: request.originalUrl,
+        statusCode: response.statusCode,
+        durationMs: Number(process.hrtime.bigint() - startedAt) / 1_000_000,
+      },
+      "HTTP request",
+    );
+  });
+  next();
+});
+
+app.use(helmet());
+app.use(
+  cors({
+    credentials: true,
+    origin(origin, callback) {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+
+      let normalizedOrigin: string;
+      try {
+        normalizedOrigin = normalizeHttpOrigin(origin);
+      } catch {
+        callback(new AppError("Origin is not allowed by CORS.", 403, "CORS_ORIGIN_DENIED"));
+        return;
+      }
+
+      if (env.CLIENT_ORIGINS.includes(normalizedOrigin)) {
+        callback(null, true);
+        return;
+      }
+
+      callback(new AppError("Origin is not allowed by CORS.", 403, "CORS_ORIGIN_DENIED"));
+    },
+  }),
+);
+app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
+
+app.get("/health", (_request, response) => {
+  response.status(httpStatus.ok).json({
+    status: "ok",
+    service: "fieldora-backend",
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: Math.floor(process.uptime()),
+  });
+});
+
+app.use("/api/v1", apiV1Routes);
+app.use(notFoundHandler);
+app.use(errorHandler);

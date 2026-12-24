@@ -1,0 +1,630 @@
+// Fieldora PostgreSQL schema. Cross-row invariants documented below require
+// application validation and/or custom SQL migrations; Prisma schema alone
+// does not enforce them.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  TECHNICIAN
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum Priority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ServiceRequestStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum WorkOrderStatus {
+  APPROVED
+  SCHEDULED
+  IN_PROGRESS
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum AssignmentStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  COMPLETED
+  CANCELLED
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum PaymentProvider {
+  STRIPE
+}
+
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum NotificationType {
+  REQUEST
+  ASSIGNMENT
+  APPOINTMENT
+  WORK_ORDER
+  INVOICE
+  PAYMENT
+  REVIEW
+  SYSTEM
+}
+
+model User {
+  id            String     @id @default(uuid()) @db.Uuid
+  email         String     @unique @db.VarChar(320)
+  emailVerified Boolean    @default(false)
+  passwordHash  String     @db.VarChar(255)
+  firstName     String     @db.VarChar(100)
+  lastName      String     @db.VarChar(100)
+  phone         String?    @db.VarChar(32)
+  role          UserRole   @default(CUSTOMER)
+  status        UserStatus @default(ACTIVE)
+  createdAt     DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @db.Timestamptz(3)
+  deletedAt     DateTime?  @db.Timestamptz(3)
+
+  refreshTokens               RefreshToken[]
+  customerProfile             CustomerProfile?
+  technicianProfile           TechnicianProfile?
+  assignedAssignments         Assignment[]                  @relation("AssignmentAssignedBy")
+  serviceRequestStatusChanges ServiceRequestStatusHistory[] @relation("ServiceRequestStatusChangedBy")
+  serviceRequestsReviewed     ServiceRequest[]              @relation("ServiceRequestReviewedBy")
+  workOrderStatusChanges      WorkOrderStatusHistory[]      @relation("WorkOrderStatusChangedBy")
+  uploadedAttachments         WorkOrderAttachment[]         @relation("AttachmentUploadedBy")
+  createdServiceReports       ServiceReport[]               @relation("ServiceReportCreatedBy")
+  notifications               Notification[]
+  auditLogs                   AuditLog[]                    @relation("AuditActor")
+
+  @@index([role, status])
+  @@index([deletedAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  // Store only a one-way hash; never persist the bearer token itself.
+  tokenHash String    @unique @db.VarChar(255)
+  expiresAt DateTime  @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([revokedAt])
+}
+
+model CustomerProfile {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @db.Uuid
+  phone        String?  @db.VarChar(32)
+  profileImage String?  @db.VarChar(512)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  user            User             @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  addresses       Address[]
+  serviceRequests ServiceRequest[]
+  workOrders      WorkOrder[]
+  reviews         Review[]
+  invoices        Invoice[]
+  payments        Payment[]
+
+  @@index([createdAt])
+  @@index([phone])
+}
+
+model Address {
+  id          String    @id @default(uuid()) @db.Uuid
+  customerId  String    @db.Uuid
+  label       String?   @db.VarChar(80)
+  line1       String    @db.VarChar(200)
+  line2       String?   @db.VarChar(200)
+  city        String    @db.VarChar(100)
+  region      String?   @db.VarChar(100)
+  postalCode  String?   @db.VarChar(20)
+  countryCode String    @db.Char(2)
+  latitude    Decimal?  @db.Decimal(9, 6)
+  longitude   Decimal?  @db.Decimal(9, 6)
+  isDefault   Boolean   @default(false)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3)
+
+  customer        CustomerProfile  @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  serviceRequests ServiceRequest[]
+  workOrders      WorkOrder[]
+
+  @@index([customerId, deletedAt])
+  @@index([countryCode, postalCode])
+}
+
+model TechnicianProfile {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @unique @db.Uuid
+  bio             String?   @db.Text
+  experienceYears Int       @default(0)
+  hourlyRate      Decimal   @default(0) @db.Decimal(12, 2)
+  serviceArea     Json?
+  isAvailable     Boolean   @default(true)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt       DateTime? @db.Timestamptz(3)
+
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  skills         TechnicianSkill[]
+  availability   TechnicianAvailability[]
+  assignments    Assignment[]
+  appointments   Appointment[]
+  serviceReports ServiceReport[]
+
+  @@index([isAvailable, deletedAt])
+}
+
+model Skill {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  technicians TechnicianSkill[]
+}
+
+model TechnicianSkill {
+  id                  String   @id @default(uuid()) @db.Uuid
+  technicianProfileId String   @db.Uuid
+  skillId             String   @db.Uuid
+  proficiency         Int?
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+
+  technician TechnicianProfile @relation(fields: [technicianProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  skill      Skill             @relation(fields: [skillId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([technicianProfileId, skillId])
+  @@index([skillId])
+}
+
+model TechnicianAvailability {
+  id                  String   @id @default(uuid()) @db.Uuid
+  technicianProfileId String   @db.Uuid
+  dayOfWeek           Int
+  startMinute         Int
+  endMinute           Int
+  timezone            String   @db.VarChar(64)
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(3)
+
+  technician TechnicianProfile @relation(fields: [technicianProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([technicianProfileId, dayOfWeek])
+}
+
+model ServiceCategory {
+  id          String    @id @default(uuid()) @db.Uuid
+  name        String    @unique @db.VarChar(120)
+  slug        String    @unique @db.VarChar(140)
+  description String?   @db.Text
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3)
+
+  services Service[]
+
+  @@index([isActive, deletedAt])
+}
+
+model Service {
+  id                       String    @id @default(uuid()) @db.Uuid
+  categoryId               String    @db.Uuid
+  name                     String    @db.VarChar(160)
+  slug                     String    @unique @db.VarChar(180)
+  description              String?   @db.Text
+  basePrice                Decimal   @db.Decimal(12, 2)
+  currency                 String    @default("USD") @db.Char(3)
+  estimatedDurationMinutes Int
+  isActive                 Boolean   @default(true)
+  createdAt                DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt                DateTime? @db.Timestamptz(3)
+
+  category        ServiceCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  serviceRequests ServiceRequest[]
+  workOrders      WorkOrder[]
+
+  @@unique([categoryId, name])
+  @@index([categoryId, isActive, deletedAt])
+  @@index([name])
+}
+
+model ServiceRequest {
+  id                   String               @id @default(uuid()) @db.Uuid
+  customerId           String               @db.Uuid
+  serviceId            String               @db.Uuid
+  addressId            String               @db.Uuid
+  serviceNameSnapshot  String               @db.VarChar(160)
+  servicePriceSnapshot Decimal              @db.Decimal(12, 2)
+  estimatedPrice       Decimal?             @db.Decimal(12, 2)
+  addressSnapshot      Json
+  description          String?              @db.Text
+  priority             Priority             @default(NORMAL)
+  status               ServiceRequestStatus @default(REQUESTED)
+  requestedFor         DateTime?            @db.Timestamptz(3)
+  rejectionReason      String?              @db.Text
+  reviewedById         String?              @db.Uuid
+  reviewedAt           DateTime?            @db.Timestamptz(3)
+  createdAt            DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime             @updatedAt @db.Timestamptz(3)
+  deletedAt            DateTime?            @db.Timestamptz(3)
+
+  customer      CustomerProfile               @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  service       Service                       @relation(fields: [serviceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  address       Address                       @relation(fields: [addressId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  workOrder     WorkOrder?
+  statusHistory ServiceRequestStatusHistory[]
+  reviewedBy    User?                         @relation("ServiceRequestReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([customerId, status, createdAt])
+  @@index([serviceId, status])
+  @@index([addressId])
+  @@index([status, requestedFor])
+  @@index([reviewedById, reviewedAt])
+  @@index([deletedAt])
+}
+
+model ServiceRequestStatusHistory {
+  id               String                @id @default(uuid()) @db.Uuid
+  serviceRequestId String                @db.Uuid
+  fromStatus       ServiceRequestStatus?
+  toStatus         ServiceRequestStatus
+  changedById      String?               @db.Uuid
+  note             String?               @db.Text
+  metadata         Json?
+  createdAt        DateTime              @default(now()) @db.Timestamptz(3)
+
+  serviceRequest ServiceRequest @relation(fields: [serviceRequestId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  changedBy      User?          @relation("ServiceRequestStatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([serviceRequestId, createdAt])
+  @@index([changedById, createdAt])
+}
+
+model WorkOrder {
+  id                  String          @id @default(uuid()) @db.Uuid
+  workOrderNumber     String          @unique @db.VarChar(40)
+  serviceRequestId    String          @unique @db.Uuid
+  customerId          String          @db.Uuid
+  serviceId           String          @db.Uuid
+  addressId           String          @db.Uuid
+  serviceNameSnapshot String          @db.VarChar(160)
+  addressSnapshot     Json
+  agreedPrice         Decimal         @db.Decimal(12, 2)
+  currency            String          @default("USD") @db.Char(3)
+  priority            Priority        @default(NORMAL)
+  status              WorkOrderStatus @default(APPROVED)
+  scheduledStart      DateTime?       @db.Timestamptz(3)
+  scheduledEnd        DateTime?       @db.Timestamptz(3)
+  startedAt           DateTime?       @db.Timestamptz(3)
+  completedAt         DateTime?       @db.Timestamptz(3)
+  cancelledAt         DateTime?       @db.Timestamptz(3)
+  createdAt           DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @db.Timestamptz(3)
+  deletedAt           DateTime?       @db.Timestamptz(3)
+
+  serviceRequest ServiceRequest           @relation(fields: [serviceRequestId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  customer       CustomerProfile          @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  service        Service                  @relation(fields: [serviceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  address        Address                  @relation(fields: [addressId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  statusHistory  WorkOrderStatusHistory[]
+  assignments    Assignment[]
+  appointments   Appointment[]
+  reports        ServiceReport[]
+  attachments    WorkOrderAttachment[]
+  invoice        Invoice?
+  review         Review?
+
+  @@index([customerId, status, createdAt])
+  @@index([serviceId, status])
+  @@index([addressId])
+  @@index([status, scheduledStart])
+  @@index([deletedAt])
+}
+
+model WorkOrderStatusHistory {
+  id          String           @id @default(uuid()) @db.Uuid
+  workOrderId String           @db.Uuid
+  fromStatus  WorkOrderStatus?
+  toStatus    WorkOrderStatus
+  changedById String?          @db.Uuid
+  note        String?          @db.Text
+  metadata    Json?
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+
+  workOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  changedBy User?     @relation("WorkOrderStatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([workOrderId, createdAt])
+  @@index([changedById, createdAt])
+}
+
+model Assignment {
+  id                  String           @id @default(uuid()) @db.Uuid
+  workOrderId         String           @db.Uuid
+  technicianProfileId String           @db.Uuid
+  assignedById        String?          @db.Uuid
+  status              AssignmentStatus @default(PENDING)
+  assignedAt          DateTime         @default(now()) @db.Timestamptz(3)
+  respondedAt         DateTime?        @db.Timestamptz(3)
+  completedAt         DateTime?        @db.Timestamptz(3)
+  endedAt             DateTime?        @db.Timestamptz(3)
+  notes               String?          @db.Text
+
+  workOrder    WorkOrder         @relation(fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  technician   TechnicianProfile @relation(fields: [technicianProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  assignedBy   User?             @relation("AssignmentAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  appointments Appointment[]
+
+  @@index([workOrderId, status])
+  @@index([technicianProfileId, status, assignedAt])
+  @@index([assignedById, assignedAt])
+}
+
+model Appointment {
+  id                  String            @id @default(uuid()) @db.Uuid
+  workOrderId         String            @db.Uuid
+  assignmentId        String            @db.Uuid
+  technicianProfileId String            @db.Uuid
+  startsAt            DateTime          @db.Timestamptz(3)
+  endsAt              DateTime          @db.Timestamptz(3)
+  status              AppointmentStatus @default(SCHEDULED)
+  notes               String?           @db.Text
+  cancelledAt         DateTime?         @db.Timestamptz(3)
+  cancellationReason  String?           @db.Text
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+
+  workOrder  WorkOrder         @relation(fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  assignment Assignment        @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  technician TechnicianProfile @relation(fields: [technicianProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([technicianProfileId, status, startsAt, endsAt])
+  @@index([workOrderId, startsAt])
+  @@index([assignmentId])
+}
+
+model ServiceReport {
+  id                  String   @id @default(uuid()) @db.Uuid
+  workOrderId         String   @db.Uuid
+  technicianProfileId String   @db.Uuid
+  createdById         String   @db.Uuid
+  summary             String   @db.Text
+  findings            Json?
+  recommendations     String?  @db.Text
+  materialsUsed       Json?
+  createdAt           DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(3)
+
+  workOrder  WorkOrder         @relation(fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  technician TechnicianProfile @relation(fields: [technicianProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdBy  User              @relation("ServiceReportCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([workOrderId, createdAt])
+  @@index([technicianProfileId, createdAt])
+}
+
+model WorkOrderAttachment {
+  id           String   @id @default(uuid()) @db.Uuid
+  workOrderId  String   @db.Uuid
+  uploadedById String?  @db.Uuid
+  storageKey   String   @unique @db.VarChar(512)
+  fileName     String   @db.VarChar(255)
+  contentType  String   @db.VarChar(150)
+  sizeBytes    BigInt
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  workOrder  WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  uploadedBy User?     @relation("AttachmentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([workOrderId, createdAt])
+  @@index([uploadedById, createdAt])
+}
+
+model Invoice {
+  id                String        @id @default(uuid()) @db.Uuid
+  workOrderId       String        @unique @db.Uuid
+  customerProfileId String        @db.Uuid
+  invoiceNumber     String        @unique @db.VarChar(40)
+  status            InvoiceStatus @default(DRAFT)
+  subtotal          Decimal       @db.Decimal(12, 2)
+  tax               Decimal       @default(0) @db.Decimal(12, 2)
+  discountAmount    Decimal       @default(0) @db.Decimal(12, 2)
+  total             Decimal       @db.Decimal(12, 2)
+  paidAmount        Decimal       @default(0) @db.Decimal(12, 2)
+  currency          String        @default("USD") @db.Char(3)
+  issuedAt          DateTime?     @db.Timestamptz(3)
+  dueAt             DateTime?     @db.Timestamptz(3)
+  paidAt            DateTime?     @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
+
+  workOrder WorkOrder       @relation(fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  customer  CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  lines     InvoiceLine[]
+  payments  Payment[]
+
+  @@index([status, dueAt])
+  @@index([customerProfileId, status, createdAt])
+  @@index([createdAt])
+}
+
+model InvoiceLine {
+  id          String   @id @default(uuid()) @db.Uuid
+  invoiceId   String   @db.Uuid
+  description String   @db.VarChar(255)
+  quantity    Decimal  @db.Decimal(10, 3)
+  unitPrice   Decimal  @db.Decimal(12, 2)
+  lineTotal   Decimal  @db.Decimal(12, 2)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([invoiceId])
+}
+
+model Payment {
+  id                String          @id @default(uuid()) @db.Uuid
+  invoiceId         String          @db.Uuid
+  customerProfileId String          @db.Uuid
+  provider          PaymentProvider
+  status            PaymentStatus   @default(PENDING)
+  amount            Decimal         @db.Decimal(12, 2)
+  currency          String          @default("USD") @db.Char(3)
+  providerSessionId String?         @unique @db.VarChar(255)
+  providerPaymentId String?         @unique @db.VarChar(255)
+  idempotencyKey    String?         @unique @db.VarChar(255)
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime        @updatedAt @db.Timestamptz(3)
+  paidAt            DateTime?       @db.Timestamptz(3)
+
+  invoice  Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  customer CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  events   PaymentEvent[]
+
+  @@index([invoiceId, status, createdAt])
+  @@index([customerProfileId, status, createdAt])
+  @@index([provider, status, createdAt])
+}
+
+model PaymentEvent {
+  id              String          @id @default(uuid()) @db.Uuid
+  paymentId       String          @db.Uuid
+  provider        PaymentProvider
+  providerEventId String          @unique @db.VarChar(255)
+  eventType       String          @db.VarChar(120)
+  // Persist a sanitized event payload; exclude secrets and sensitive card data.
+  payload         Json
+  receivedAt      DateTime        @default(now()) @db.Timestamptz(3)
+  processedAt     DateTime?       @db.Timestamptz(3)
+  processingError String?         @db.Text
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([paymentId, receivedAt])
+  @@index([provider, eventType, receivedAt])
+  @@index([processedAt])
+}
+
+model Review {
+  id          String   @id @default(uuid()) @db.Uuid
+  workOrderId String   @unique @db.Uuid
+  customerId  String   @db.Uuid
+  rating      Int
+  comment     String?  @db.Text
+  isPublished Boolean  @default(false)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  workOrder WorkOrder       @relation(fields: [workOrderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  customer  CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([customerId, createdAt])
+  @@index([rating, createdAt])
+  @@index([isPublished, createdAt])
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  type      NotificationType
+  title     String           @db.VarChar(180)
+  body      String           @db.Text
+  data      Json?
+  readAt    DateTime?        @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([type, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String   @db.VarChar(120)
+  entityType String   @db.VarChar(120)
+  entityId   String?  @db.VarChar(64)
+  // Application code must redact credentials, tokens, and other secrets.
+  metadata   Json?
+  requestId  String?  @db.VarChar(128)
+  ipAddress  String?  @db.VarChar(45)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId, createdAt])
+  @@index([action, createdAt])
+  @@index([requestId])
+}
+
+// Custom SQL migration requirements (intentionally not implemented here):
+// - Partial unique index: one non-deleted default Address per customer.
+// - Partial unique index: at most one active Assignment per WorkOrder.
+// - Exclusion constraint for overlapping active Appointments per technician,
+//   using a timestamp range and the PostgreSQL btree_gist extension.
+// - CHECK constraints: Review.rating BETWEEN 1 AND 5; positive monetary
+//   amounts and valid InvoiceLine quantity; availability day/minute ranges.
+// Application validation must also ensure Address and ServiceRequest belong
+// to WorkOrder.customerId, Invoice.customerProfileId matches its WorkOrder,
+// Payment.customerProfileId matches its Invoice, and an Appointment's
+// technician and WorkOrder match its referenced Assignment. These are
+// cross-table consistency checks not expressed by the independent FKs above.
+// Enforce status transitions and payment ownership in application services.
