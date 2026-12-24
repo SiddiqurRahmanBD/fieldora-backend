@@ -27,7 +27,7 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
     ? httpStatus.badRequest
     : (appError?.statusCode ?? httpStatus.internalServerError);
   const message = isValidationError
-    ? "Request validation failed."
+    ? "Validation failed"
     : appError && appError.statusCode < 500
       ? appError.message
       : "Something went wrong";
