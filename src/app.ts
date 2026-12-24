@@ -9,6 +9,7 @@ import { notFoundHandler } from "./middleware/not-found.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { apiV1Routes } from "./routes/index.js";
 import { AppError } from "./shared/errors/app-error.js";
+import { sendSuccess } from "./shared/utils/api-response.js";
 import { httpStatus } from "./shared/utils/http.js";
 
 export const app: ReturnType<typeof express> = express();
@@ -63,12 +64,17 @@ app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 
 app.get("/health", (_request, response) => {
-  response.status(httpStatus.ok).json({
-    status: "ok",
-    service: "fieldora-backend",
-    timestamp: new Date().toISOString(),
-    uptimeSeconds: Math.floor(process.uptime()),
-  });
+  sendSuccess(
+    response,
+    "Service is healthy.",
+    {
+      status: "ok",
+      service: "fieldora-backend",
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+    },
+    httpStatus.ok,
+  );
 });
 
 app.use("/api/v1", apiV1Routes);
