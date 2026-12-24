@@ -10,3 +10,7 @@ const passwordHashOptions: argon2.Options = {
 export function hashPassword(password: string): Promise<string> {
   return argon2.hash(password, passwordHashOptions);
 }
+
+export function verifyPassword(passwordHash: string, password: string): Promise<boolean> {
+  return argon2.verify(passwordHash, password);
+}

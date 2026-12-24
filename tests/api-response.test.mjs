@@ -5,9 +5,13 @@ import { errorHandler } from "../dist/middleware/error-handler.js";
 import { notFoundHandler } from "../dist/middleware/not-found.js";
 import { requestIdMiddleware } from "../dist/middleware/request-id.js";
 import { validate } from "../dist/middleware/validate.js";
-import { createRegisterCustomerController } from "../dist/modules/auth/auth.controller.js";
+import {
+  createLoginController,
+  createRegisterCustomerController,
+} from "../dist/modules/auth/auth.controller.js";
 import { createAuthService } from "../dist/modules/auth/auth.service.js";
-import { hashPassword } from "../dist/modules/auth/password.js";
+import { loginSchema } from "../dist/modules/auth/login.schema.js";
+import { hashPassword, verifyPassword } from "../dist/modules/auth/password.js";
 import { registerCustomerSchema } from "../dist/modules/auth/registration.schema.js";
 import { AppError } from "../dist/shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../dist/shared/utils/api-response.js";
@@ -64,12 +68,15 @@ function createAuthServiceHarness({
   existingUser = null,
   userCreateError,
   profileCreateError,
+  passwordMatches = true,
 } = {}) {
   const state = {
     events: [],
     createdUserData: undefined,
     createdProfileData: undefined,
     transactionCount: 0,
+    lookupWhere: undefined,
+    verifyArguments: undefined,
   };
 
   const transaction = {
@@ -104,8 +111,9 @@ function createAuthServiceHarness({
     user: {
       async findFirst({ where }) {
         state.events.push("user.findFirst");
+        state.lookupWhere = where;
         if (existingUser?.email.toLowerCase() === where.email.equals.toLowerCase()) {
-          return { id: existingUser.id };
+          return existingUser;
         }
         return null;
       },
@@ -131,9 +139,45 @@ function createAuthServiceHarness({
       state.hashedInput = password;
       return "$argon2id$test-hash";
     },
+    async verifyPassword(passwordHash, password) {
+      state.events.push("password.verify");
+      state.verifyArguments = { passwordHash, password };
+      return passwordMatches;
+    },
   });
 
   return { service, state };
+}
+
+function parseLogin(input) {
+  const result = loginSchema.safeParse(input);
+  if (!result.success) {
+    throw result.error;
+  }
+  return result.data;
+}
+
+async function runLoginController(input, service) {
+  const validation = validate({ body: loginSchema });
+  const request = { ...createRequest(), body: input };
+  let validationError;
+  validation(request, createResponse(), (error) => {
+    validationError = error;
+  });
+
+  if (validationError) {
+    return { validationError };
+  }
+
+  const controller = createLoginController(validation, service);
+  const response = createResponse();
+  let controllerError;
+  try {
+    await controller(request, response, () => {});
+  } catch (error) {
+    controllerError = error;
+  }
+  return { response, controllerError };
 }
 
 function parseRegistration(input) {
@@ -726,4 +770,188 @@ test("registration duplicate-email errors use the standardized HTTP 409 response
     ],
   });
   assert.equal(response.body, undefined);
+});
+
+function authenticatedUser(overrides = {}) {
+  return {
+    id: "login-user-id",
+    email: "john@example.com",
+    passwordHash: "$argon2id$stored-password-hash",
+    firstName: "John",
+    lastName: "Doe",
+    role: "CUSTOMER",
+    status: "ACTIVE",
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+test("login service authenticates an active user and returns safe user fields", async () => {
+  const { service, state } = createAuthServiceHarness({
+    existingUser: authenticatedUser(),
+  });
+
+  const user = await service.login(
+    parseLogin({ email: "john@example.com", password: "StrongPassword123!" }),
+  );
+
+  assert.deepEqual(user, {
+    id: "login-user-id",
+    name: "John Doe",
+    email: "john@example.com",
+    role: "CUSTOMER",
+  });
+  assert.deepEqual(state.verifyArguments, {
+    passwordHash: "$argon2id$stored-password-hash",
+    password: "StrongPassword123!",
+  });
+});
+
+test("login validation rejects an invalid email", () => {
+  const result = runValidation(
+    { body: loginSchema },
+    { body: { email: "not-an-email", password: "StrongPassword123!" } },
+  );
+
+  assert.ok(result.error instanceof z.ZodError);
+  assert.ok(result.error.issues.some((issue) => issue.path.includes("email")));
+});
+
+test("login validation rejects a missing password", () => {
+  const result = runValidation({ body: loginSchema }, { body: { email: "john@example.com" } });
+
+  assert.ok(result.error instanceof z.ZodError);
+  assert.ok(result.error.issues.some((issue) => issue.path.includes("password")));
+});
+
+test("incorrect password returns the generic authentication error", async () => {
+  const { service } = createAuthServiceHarness({
+    existingUser: authenticatedUser(),
+    passwordMatches: false,
+  });
+
+  await assert.rejects(
+    service.login(parseLogin({ email: "john@example.com", password: "WrongPassword123!" })),
+    (error) =>
+      error instanceof AppError &&
+      error.statusCode === 401 &&
+      error.message === "Invalid email or password.",
+  );
+});
+
+test("unknown email returns the same generic authentication error", async () => {
+  const { service, state } = createAuthServiceHarness();
+
+  await assert.rejects(
+    service.login(parseLogin({ email: "unknown@example.com", password: "StrongPassword123!" })),
+    (error) =>
+      error instanceof AppError &&
+      error.statusCode === 401 &&
+      error.message === "Invalid email or password.",
+  );
+  assert.equal(state.events.includes("password.verify"), false);
+});
+
+test("suspended accounts cannot log in", async () => {
+  const { service, state } = createAuthServiceHarness({
+    existingUser: authenticatedUser({ status: "SUSPENDED" }),
+  });
+
+  await assert.rejects(
+    service.login(parseLogin({ email: "john@example.com", password: "StrongPassword123!" })),
+    (error) => error instanceof AppError && error.statusCode === 401,
+  );
+  assert.equal(state.events.includes("password.verify"), false);
+});
+
+test("inactive accounts cannot log in", async () => {
+  const { service, state } = createAuthServiceHarness({
+    existingUser: authenticatedUser({ status: "INACTIVE" }),
+  });
+
+  await assert.rejects(
+    service.login(parseLogin({ email: "john@example.com", password: "StrongPassword123!" })),
+    (error) => error instanceof AppError && error.statusCode === 401,
+  );
+  assert.equal(state.events.includes("password.verify"), false);
+});
+
+test("Argon2id verification accepts the matching password and rejects a wrong password", async () => {
+  const password = "StrongPassword123!";
+  const passwordHash = await hashPassword(password);
+
+  assert.equal(await verifyPassword(passwordHash, password), true);
+  assert.equal(await verifyPassword(passwordHash, "WrongPassword123!"), false);
+});
+
+test("login lookup uses the same normalized, case-insensitive email", async () => {
+  const { service, state } = createAuthServiceHarness({
+    existingUser: authenticatedUser({ email: "JOHN@EXAMPLE.COM" }),
+  });
+
+  await service.login(parseLogin({ email: " JOHN@Example.COM ", password: "StrongPassword123!" }));
+
+  assert.deepEqual(state.lookupWhere, {
+    email: { equals: "john@example.com", mode: "insensitive" },
+  });
+});
+
+test("login response excludes password, passwordHash, and internal account fields", async () => {
+  const { service } = createAuthServiceHarness({
+    existingUser: authenticatedUser(),
+  });
+  const { response } = await runLoginController(
+    { email: "john@example.com", password: "StrongPassword123!" },
+    service.login,
+  );
+
+  assert.deepEqual(response.body.data, {
+    user: {
+      id: "login-user-id",
+      name: "John Doe",
+      email: "john@example.com",
+      role: "CUSTOMER",
+    },
+  });
+  const serialized = JSON.stringify(response.body);
+  assert.equal(serialized.includes("passwordHash"), false);
+  assert.equal(serialized.includes("StrongPassword123!"), false);
+  assert.equal(serialized.includes("status"), false);
+});
+
+test("login uses the standardized HTTP 200 success response", async () => {
+  const safeUser = {
+    id: "login-user-id",
+    name: "John Doe",
+    email: "john@example.com",
+    role: "CUSTOMER",
+  };
+  const { response } = await runLoginController(
+    { email: "john@example.com", password: "StrongPassword123!" },
+    async () => safeUser,
+  );
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, {
+    success: true,
+    message: "Login successful",
+    data: { user: safeUser },
+  });
+});
+
+test("login failures use the standardized generic error response", async () => {
+  const { service } = createAuthServiceHarness();
+  const { controllerError } = await runLoginController(
+    { email: "unknown@example.com", password: "StrongPassword123!" },
+    service.login,
+  );
+
+  assert.ok(controllerError instanceof AppError);
+  const response = runErrorHandler(controllerError);
+  assert.equal(response.statusCode, 401);
+  assert.deepEqual(response.body, {
+    success: false,
+    message: "Invalid email or password.",
+    errors: [{ code: "INVALID_CREDENTIALS", message: "Invalid email or password." }],
+  });
 });

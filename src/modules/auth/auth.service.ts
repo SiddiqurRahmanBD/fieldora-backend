@@ -1,7 +1,8 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient, UserRole } from "@prisma/client";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
-import { hashPassword } from "./password.js";
+import type { LoginInput } from "./login.schema.js";
+import { hashPassword, verifyPassword } from "./password.js";
 import type { RegisterCustomerInput } from "./registration.schema.js";
 
 type RegistrationPrisma = Pick<PrismaClient, "user" | "$transaction">;
@@ -9,6 +10,7 @@ type RegistrationPrisma = Pick<PrismaClient, "user" | "$transaction">;
 export interface AuthServiceDependencies {
   getPrismaClient: () => RegistrationPrisma;
   hashPassword: (password: string) => Promise<string>;
+  verifyPassword: (passwordHash: string, password: string) => Promise<boolean>;
 }
 
 export interface RegisteredCustomer {
@@ -16,6 +18,13 @@ export interface RegisteredCustomer {
   name: string;
   email: string;
   role: "CUSTOMER";
+}
+
+export interface AuthenticatedUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
 }
 
 function isPrismaUniqueConstraintError(error: unknown): boolean {
@@ -80,12 +89,50 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
         throw error;
       }
     },
+    async login(input: LoginInput): Promise<AuthenticatedUser> {
+      const prisma = dependencies.getPrismaClient();
+      const user = await prisma.user.findFirst({
+        where: { email: { equals: input.email, mode: "insensitive" } },
+        select: {
+          id: true,
+          email: true,
+          passwordHash: true,
+          firstName: true,
+          lastName: true,
+          role: true,
+          status: true,
+          deletedAt: true,
+        },
+      });
+
+      if (!user || user.status !== "ACTIVE" || user.deletedAt !== null) {
+        throw invalidCredentialsError();
+      }
+
+      const passwordMatches = await dependencies.verifyPassword(user.passwordHash, input.password);
+      if (!passwordMatches) {
+        throw invalidCredentialsError();
+      }
+
+      return {
+        id: user.id,
+        name: `${user.firstName} ${user.lastName}`.trim(),
+        email: user.email,
+        role: user.role,
+      };
+    },
   };
+}
+
+function invalidCredentialsError(): AppError {
+  return new AppError("Invalid email or password.", 401, "INVALID_CREDENTIALS");
 }
 
 const authService = createAuthService({
   getPrismaClient,
   hashPassword,
+  verifyPassword,
 });
 
 export const registerCustomer = authService.registerCustomer;
+export const login = authService.login;

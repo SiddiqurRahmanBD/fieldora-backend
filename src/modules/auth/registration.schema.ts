@@ -54,15 +54,17 @@ const passwordSchema = z
     }
   });
 
+export const normalizedEmailSchema = z
+  .string()
+  .trim()
+  .email("Enter a valid email address.")
+  .max(320, "Email must be 320 characters or fewer.")
+  .transform((email) => email.toLowerCase());
+
 const registrationInputSchema = z
   .object({
     name: fullNameSchema,
-    email: z
-      .string()
-      .trim()
-      .email("Enter a valid email address.")
-      .max(320, "Email must be 320 characters or fewer.")
-      .transform((email) => email.toLowerCase()),
+    email: normalizedEmailSchema,
     password: passwordSchema,
   })
   .strict();
