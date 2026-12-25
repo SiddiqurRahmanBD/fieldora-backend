@@ -4,6 +4,7 @@ import { SignJWT } from "jose";
 import { z } from "zod";
 import { env, validateEnvironmentConfiguration } from "../dist/config/env.js";
 import { createAuthenticationMiddleware } from "../dist/middleware/authenticate.js";
+import { authorizeRoles } from "../dist/middleware/authorize.js";
 import { errorHandler } from "../dist/middleware/error-handler.js";
 import { notFoundHandler } from "../dist/middleware/not-found.js";
 import { requestIdMiddleware } from "../dist/middleware/request-id.js";
@@ -64,6 +65,32 @@ function runErrorHandler(error) {
   const response = createResponse();
   errorHandler(error, createRequest(), response, () => {});
   return response;
+}
+
+async function runRoleAuthorization({ authorization, user, allowedRoles, body = {} }) {
+  const request = {
+    ...createRequest(),
+    body,
+    get: (header) => (header === "authorization" ? authorization : undefined),
+  };
+  const response = createResponse();
+  let middlewareError;
+  const authenticate = createAuthenticationMiddleware(() => ({
+    user: {
+      async findUnique() {
+        return user;
+      },
+    },
+  }));
+  await authenticate(request, response, (error) => {
+    middlewareError = error;
+  });
+  if (!middlewareError) {
+    authorizeRoles(...allowedRoles)(request, response, (error) => {
+      middlewareError = error;
+    });
+  }
+  return { request, response, error: middlewareError };
 }
 
 function runValidation(schemas, requestSections) {
@@ -1821,6 +1848,131 @@ test("authentication middleware forwards database lookup failures to the error h
     errors: [],
   });
   assert.equal(JSON.stringify(response.body).includes("private database connection detail"), false);
+});
+
+function roleTestUser(role, overrides = {}) {
+  return {
+    id: `role-user-${String(role).toLowerCase()}`,
+    email: "role-user@example.com",
+    firstName: "Role",
+    lastName: "User",
+    role,
+    status: "ACTIVE",
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+test("RBAC returns 401 for missing and invalid access tokens", async () => {
+  const user = roleTestUser("ADMIN");
+  for (const authorization of [undefined, "Bearer invalid-token"]) {
+    const result = await runRoleAuthorization({
+      authorization,
+      user,
+      allowedRoles: ["ADMIN"],
+    });
+    assert.ok(result.error instanceof AppError);
+    assert.equal(result.error.statusCode, 401);
+    assert.equal(runErrorHandler(result.error).body.success, false);
+  }
+});
+
+test("RBAC allows and denies each of the three database-backed roles", async () => {
+  const roles = ["CUSTOMER", "TECHNICIAN", "ADMIN"];
+  for (const role of roles) {
+    const token = await generateToken(`role-user-${role.toLowerCase()}`, "access");
+    const allowed = await runRoleAuthorization({
+      authorization: `Bearer ${token.token}`,
+      user: roleTestUser(role),
+      allowedRoles: [role],
+    });
+    assert.equal(allowed.error, undefined);
+
+    const deniedRole = roles.find((candidate) => candidate !== role);
+    const denied = await runRoleAuthorization({
+      authorization: `Bearer ${token.token}`,
+      user: roleTestUser(role),
+      allowedRoles: [deniedRole],
+    });
+    assert.ok(denied.error instanceof AppError);
+    assert.equal(denied.error.statusCode, 403);
+    assert.equal(denied.error.code, "FORBIDDEN");
+    assert.deepEqual(runErrorHandler(denied.error).body, {
+      success: false,
+      message: "You do not have permission to access this resource.",
+      errors: [
+        {
+          code: "FORBIDDEN",
+          message: "You do not have permission to access this resource.",
+        },
+      ],
+    });
+  }
+});
+
+test("RBAC supports multiple allowed roles", async () => {
+  for (const role of ["CUSTOMER", "TECHNICIAN"]) {
+    const token = await generateToken(`role-user-${role.toLowerCase()}`, "access");
+    const result = await runRoleAuthorization({
+      authorization: `Bearer ${token.token}`,
+      user: roleTestUser(role),
+      allowedRoles: ["CUSTOMER", "TECHNICIAN"],
+    });
+    assert.equal(result.error, undefined);
+  }
+
+  const adminToken = await generateToken("role-user-admin", "access");
+  const adminResult = await runRoleAuthorization({
+    authorization: `Bearer ${adminToken.token}`,
+    user: roleTestUser("ADMIN"),
+    allowedRoles: ["CUSTOMER", "TECHNICIAN"],
+  });
+  assert.equal(adminResult.error.statusCode, 403);
+});
+
+test("RBAC rejects invalid configured roles and invalid database roles", async () => {
+  assert.throws(() => authorizeRoles("OWNER"), /one or more supported user roles/);
+  assert.throws(() => authorizeRoles(), /one or more supported user roles/);
+
+  const token = await generateToken("role-user-owner", "access");
+  const result = await runRoleAuthorization({
+    authorization: `Bearer ${token.token}`,
+    user: roleTestUser("OWNER"),
+    allowedRoles: ["ADMIN"],
+  });
+  assert.ok(result.error instanceof AppError);
+  assert.equal(result.error.statusCode, 403);
+});
+
+test("RBAC ignores client-provided role fields and uses the role loaded from the database", async () => {
+  const token = await generateToken("role-user-customer", "access");
+  const result = await runRoleAuthorization({
+    authorization: `Bearer ${token.token}`,
+    user: roleTestUser("CUSTOMER"),
+    allowedRoles: ["ADMIN"],
+    body: { role: "ADMIN" },
+  });
+  assert.equal(result.request.authenticatedUser.role, "CUSTOMER");
+  assert.equal(result.error.statusCode, 403);
+});
+
+test("RBAC never allows inactive, suspended, or deleted users through authentication", async () => {
+  const token = await generateToken("role-user-admin", "access");
+  const invalidUsers = [
+    roleTestUser("ADMIN", { status: "INACTIVE" }),
+    roleTestUser("ADMIN", { status: "SUSPENDED" }),
+    roleTestUser("ADMIN", { deletedAt: new Date() }),
+  ];
+  for (const user of invalidUsers) {
+    const result = await runRoleAuthorization({
+      authorization: `Bearer ${token.token}`,
+      user,
+      allowedRoles: ["ADMIN"],
+    });
+    assert.ok(result.error instanceof AppError);
+    assert.equal(result.error.statusCode, 401);
+    assert.equal(result.error.code, "ACCOUNT_INACTIVE");
+  }
 });
 
 test("logout clears refresh cookies with HttpOnly security options", async () => {
