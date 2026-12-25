@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { authRoutes } from "../modules/auth/index.js";
+import { adminServiceRequestRoutes } from "../modules/service-requests/admin-service-request.routes.js";
+import { customerServiceRequestRoutes } from "../modules/service-requests/service-request.routes.js";
 import { adminServiceCategoryRoutes } from "../modules/services/admin-category.routes.js";
 import { adminServiceRoutes } from "../modules/services/admin-service.routes.js";
 import { serviceDiscoveryRoutes } from "../modules/services/discovery.routes.js";
@@ -16,4 +18,6 @@ apiV1Routes.use("/admin/service-categories", adminServiceCategoryRoutes);
 apiV1Routes.use("/admin/services", adminServiceRoutes);
 apiV1Routes.use("/service-categories", serviceCategoryDiscoveryRoutes);
 apiV1Routes.use("/services", serviceDiscoveryRoutes);
+apiV1Routes.use("/service-requests", customerServiceRequestRoutes);
+apiV1Routes.use("/admin/service-requests", adminServiceRequestRoutes);
 apiV1Routes.use(healthRoutes);

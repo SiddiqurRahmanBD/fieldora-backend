@@ -292,6 +292,7 @@ model ServiceRequest {
   addressId            String               @db.Uuid
   serviceNameSnapshot  String               @db.VarChar(160)
   servicePriceSnapshot Decimal              @db.Decimal(12, 2)
+  currencySnapshot     String?              @db.Char(3)
   estimatedPrice       Decimal?             @db.Decimal(12, 2)
   addressSnapshot      Json
   description          String?              @db.Text
