@@ -115,8 +115,9 @@ ALTER TABLE "Appointment"
 ALTER TABLE "Appointment"
   VALIDATE CONSTRAINT "Appointment_valid_start_end";
 
--- Assumption: dayOfWeek is Sunday=0 through Saturday=6. Availability that
--- crosses midnight must be represented as two day intervals.
+-- Application convention: dayOfWeek is Sunday=0 through Saturday=6.
+-- This range check cannot remap or establish the meaning of existing values.
+-- Availability that crosses midnight must be represented as two day intervals.
 ALTER TABLE "TechnicianAvailability"
   ADD CONSTRAINT "TechnicianAvailability_valid_day_minutes"
   CHECK (
