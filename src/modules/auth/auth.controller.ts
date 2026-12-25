@@ -1,13 +1,18 @@
 import type { RequestHandler } from "express";
 import type { z } from "zod";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
+import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendSuccess } from "../../shared/utils/api-response.js";
 import {
-  type AuthenticatedUser,
+  type LoginResult,
   login,
+  logout,
+  type RefreshedSession,
   type RegisteredCustomer,
+  refreshSession,
   registerCustomer,
 } from "./auth.service.js";
+import { refreshCookieName, refreshCookieOptions } from "./cookie.js";
 import type { loginSchema } from "./login.schema.js";
 import type { registerCustomerSchema } from "./registration.schema.js";
 
@@ -21,7 +26,9 @@ type RegistrationService = (
 
 type LoginValidation = ValidationMiddleware<{ body: typeof loginSchema }>;
 
-type LoginService = (input: z.output<typeof loginSchema>) => Promise<AuthenticatedUser>;
+type LoginService = (input: z.output<typeof loginSchema>) => Promise<LoginResult>;
+type RefreshService = (token: string) => Promise<RefreshedSession>;
+type LogoutService = (token: string | undefined) => Promise<void>;
 
 export function createRegisterCustomerController(
   validation: RegistrationValidation,
@@ -40,7 +47,32 @@ export function createLoginController(
 ): RequestHandler {
   return async (request, response) => {
     const { body } = validation.getData(request);
-    const user = await service(body);
-    sendSuccess(response, "Login successful", { user });
+    const result = await service(body);
+    response.cookie(refreshCookieName, result.refreshToken, refreshCookieOptions());
+    sendSuccess(response, "Login successful", {
+      user: result.user,
+      accessToken: result.accessToken,
+    });
+  };
+}
+
+export function createRefreshController(service: RefreshService = refreshSession): RequestHandler {
+  return async (request, response) => {
+    const token = request.cookies?.[refreshCookieName];
+    if (typeof token !== "string" || token.length === 0) {
+      throw new AppError("Refresh token cookie is missing.", 401, "INVALID_REFRESH_TOKEN");
+    }
+    const result = await service(token);
+    response.cookie(refreshCookieName, result.refreshToken, refreshCookieOptions());
+    sendSuccess(response, "Token refreshed successfully", { accessToken: result.accessToken });
+  };
+}
+
+export function createLogoutController(service: LogoutService = logout): RequestHandler {
+  return async (request, response) => {
+    const token = request.cookies?.[refreshCookieName];
+    await service(typeof token === "string" ? token : undefined);
+    response.clearCookie(refreshCookieName, refreshCookieOptions());
+    sendSuccess(response, "Logout successful", {});
   };
 }

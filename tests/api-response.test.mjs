@@ -1,32 +1,52 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { SignJWT } from "jose";
 import { z } from "zod";
+import { env, validateEnvironmentConfiguration } from "../dist/config/env.js";
+import { createAuthenticationMiddleware } from "../dist/middleware/authenticate.js";
 import { errorHandler } from "../dist/middleware/error-handler.js";
 import { notFoundHandler } from "../dist/middleware/not-found.js";
 import { requestIdMiddleware } from "../dist/middleware/request-id.js";
 import { validate } from "../dist/middleware/validate.js";
 import {
   createLoginController,
+  createLogoutController,
+  createRefreshController,
   createRegisterCustomerController,
 } from "../dist/modules/auth/auth.controller.js";
 import { createAuthService } from "../dist/modules/auth/auth.service.js";
+import { refreshCookieName, refreshCookieOptions } from "../dist/modules/auth/cookie.js";
+import { generateToken, hashRefreshToken, verifyToken } from "../dist/modules/auth/jwt.js";
 import { loginSchema } from "../dist/modules/auth/login.schema.js";
 import { hashPassword, verifyPassword } from "../dist/modules/auth/password.js";
 import { registerCustomerSchema } from "../dist/modules/auth/registration.schema.js";
 import { AppError } from "../dist/shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../dist/shared/utils/api-response.js";
 
+process.env.JWT_ACCESS_SECRET = "test-access-secret-with-at-least-32-characters";
+process.env.JWT_REFRESH_SECRET = "test-refresh-secret-with-at-least-32-characters";
+
 function createResponse() {
   return {
     statusCode: 200,
     body: undefined,
     headersSent: false,
+    cookies: [],
+    clearedCookies: [],
     status(statusCode) {
       this.statusCode = statusCode;
       return this;
     },
     json(body) {
       this.body = body;
+      return this;
+    },
+    cookie(name, value, options) {
+      this.cookies.push({ name, value, options });
+      return this;
+    },
+    clearCookie(name, options) {
+      this.clearedCookies.push({ name, options });
       return this;
     },
   };
@@ -105,6 +125,13 @@ function createAuthServiceHarness({
         return { id: "customer-profile-id" };
       },
     },
+    refreshToken: {
+      async create({ data }) {
+        state.events.push("refreshToken.create");
+        state.createdRefreshTokenData = data;
+        return { id: "refresh-token-id" };
+      },
+    },
   };
 
   const prisma = {
@@ -116,6 +143,13 @@ function createAuthServiceHarness({
           return existingUser;
         }
         return null;
+      },
+    },
+    refreshToken: {
+      async create({ data }) {
+        state.events.push("refreshToken.create");
+        state.createdRefreshTokenData = data;
+        return { id: "refresh-token-id" };
       },
     },
     async $transaction(operation) {
@@ -795,12 +829,16 @@ test("login service authenticates an active user and returns safe user fields", 
     parseLogin({ email: "john@example.com", password: "StrongPassword123!" }),
   );
 
-  assert.deepEqual(user, {
+  assert.deepEqual(user.user, {
     id: "login-user-id",
     name: "John Doe",
     email: "john@example.com",
     role: "CUSTOMER",
   });
+  assert.equal(typeof user.accessToken, "string");
+  assert.equal(typeof user.refreshToken, "string");
+  assert.equal(state.createdRefreshTokenData.tokenHash, hashRefreshToken(user.refreshToken));
+  assert.notEqual(state.createdRefreshTokenData.tokenHash, user.refreshToken);
   assert.deepEqual(state.verifyArguments, {
     passwordHash: "$argon2id$stored-password-hash",
     password: "StrongPassword123!",
@@ -905,14 +943,15 @@ test("login response excludes password, passwordHash, and internal account field
     service.login,
   );
 
-  assert.deepEqual(response.body.data, {
-    user: {
-      id: "login-user-id",
-      name: "John Doe",
-      email: "john@example.com",
-      role: "CUSTOMER",
-    },
+  assert.deepEqual(response.body.data.user, {
+    id: "login-user-id",
+    name: "John Doe",
+    email: "john@example.com",
+    role: "CUSTOMER",
   });
+  assert.equal(typeof response.body.data.accessToken, "string");
+  assert.equal(response.cookies[0].name, refreshCookieName);
+  assert.equal(response.cookies[0].options.httpOnly, true);
   const serialized = JSON.stringify(response.body);
   assert.equal(serialized.includes("passwordHash"), false);
   assert.equal(serialized.includes("StrongPassword123!"), false);
@@ -928,14 +967,14 @@ test("login uses the standardized HTTP 200 success response", async () => {
   };
   const { response } = await runLoginController(
     { email: "john@example.com", password: "StrongPassword123!" },
-    async () => safeUser,
+    async () => ({ user: safeUser, accessToken: "access-token", refreshToken: "refresh-token" }),
   );
 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, {
     success: true,
     message: "Login successful",
-    data: { user: safeUser },
+    data: { user: safeUser, accessToken: "access-token" },
   });
 });
 
@@ -953,5 +992,367 @@ test("login failures use the standardized generic error response", async () => {
     success: false,
     message: "Invalid email or password.",
     errors: [{ code: "INVALID_CREDENTIALS", message: "Invalid email or password." }],
+  });
+});
+
+test("JWTs include the required claims and verify for their expected type", async () => {
+  const access = await generateToken("user-1", "access", 1_900_000_000);
+  const verified = await verifyToken(access.token, "access", 1_900_000_001);
+  assert.equal(verified.subject, "user-1");
+  assert.equal(verified.tokenId, access.tokenId);
+  assert.equal(verified.type, "access");
+  assert.equal(verified.issuedAt, 1_900_000_000);
+  assert.equal(verified.expiresAt, access.expiresAt);
+  await assert.rejects(verifyToken(access.token, "refresh", 1_900_000_001));
+});
+
+test("JWT verification rejects invalid signatures and expired access tokens", async () => {
+  const access = await generateToken("user-1", "access", 1_900_000_000);
+  const modified = `${access.token.slice(0, -1)}${access.token.endsWith("a") ? "b" : "a"}`;
+  await assert.rejects(verifyToken(modified, "access", 1_900_000_001));
+  await assert.rejects(verifyToken(access.token, "access", access.expiresAt + 1));
+});
+
+test("environment validation rejects identical JWT secrets without exposing their values", () => {
+  const sameSecret = "same-test-secret-with-more-than-32-characters";
+  assert.throws(
+    () =>
+      validateEnvironmentConfiguration({
+        JWT_ACCESS_SECRET: sameSecret,
+        JWT_REFRESH_SECRET: sameSecret,
+      }),
+    (error) => {
+      assert.match(error.message, /JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different/);
+      assert.equal(error.message.includes(sameSecret), false);
+      return true;
+    },
+  );
+});
+
+test("environment validation accepts distinct JWT secrets", () => {
+  const configuration = validateEnvironmentConfiguration({
+    JWT_ACCESS_SECRET: "different-access-secret-with-32-characters",
+    JWT_REFRESH_SECRET: "different-refresh-secret-with-32-characters",
+  });
+  assert.equal(configuration.JWT_ACCESS_SECRET, "different-access-secret-with-32-characters");
+  assert.equal(configuration.JWT_REFRESH_SECRET, "different-refresh-secret-with-32-characters");
+});
+
+test("JWT verification rejects invalid issuer and audience", async () => {
+  const issueToken = async (issuer, audience) =>
+    new SignJWT({ tokenType: "access" })
+      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setSubject("user-1")
+      .setJti("test-token-id")
+      .setIssuedAt()
+      .setExpirationTime("15m")
+      .setIssuer(issuer)
+      .setAudience(audience)
+      .sign(new TextEncoder().encode(process.env.JWT_ACCESS_SECRET));
+
+  await assert.rejects(
+    issueToken(`${env.JWT_ISSUER}-wrong`, env.JWT_AUDIENCE).then((token) =>
+      verifyToken(token, "access"),
+    ),
+  );
+  await assert.rejects(
+    issueToken(env.JWT_ISSUER, `${env.JWT_AUDIENCE}-wrong`).then((token) =>
+      verifyToken(token, "access"),
+    ),
+  );
+});
+
+test("SameSite=None requires production Secure cookie configuration", () => {
+  assert.throws(
+    () =>
+      validateEnvironmentConfiguration({
+        NODE_ENV: "development",
+        REFRESH_COOKIE_SAME_SITE: "none",
+      }),
+    /REFRESH_COOKIE_SAME_SITE=none requires production Secure cookies/,
+  );
+  assert.equal(
+    validateEnvironmentConfiguration({
+      NODE_ENV: "production",
+      REFRESH_COOKIE_SAME_SITE: "none",
+    }).REFRESH_COOKIE_SAME_SITE,
+    "none",
+  );
+});
+
+test("production refresh cookies are Secure and HttpOnly", () => {
+  const options = refreshCookieOptions({
+    NODE_ENV: "production",
+    REFRESH_COOKIE_SAME_SITE: "none",
+    JWT_REFRESH_EXPIRES_IN: "30d",
+  });
+  assert.equal(options.secure, true);
+  assert.equal(options.httpOnly, true);
+  assert.equal(options.sameSite, "none");
+});
+
+test("refresh token rotation revokes the old digest and rejects reuse", async () => {
+  const first = await generateToken("user-1", "refresh");
+  const state = {
+    revokedAt: null,
+    storedHash: hashRefreshToken(first.token),
+    replacementHash: undefined,
+    updateCount: 0,
+  };
+  const stored = {
+    id: "stored-token-1",
+    userId: "user-1",
+    expiresAt: new Date(first.expiresAt * 1000),
+    get revokedAt() {
+      return state.revokedAt;
+    },
+  };
+  const prisma = {
+    user: {
+      async findUnique() {
+        return { id: "user-1", status: "ACTIVE", deletedAt: null };
+      },
+    },
+    refreshToken: {
+      async findUnique({ where }) {
+        return where.tokenHash === state.storedHash ? stored : null;
+      },
+    },
+    async $transaction(operation) {
+      return operation({
+        refreshToken: {
+          async updateMany() {
+            state.updateCount += 1;
+            if (state.revokedAt) return { count: 0 };
+            state.revokedAt = new Date();
+            return { count: 1 };
+          },
+          async create({ data }) {
+            state.replacementHash = data.tokenHash;
+            return { id: "stored-token-2" };
+          },
+        },
+      });
+    },
+  };
+  const service = createAuthService({
+    getPrismaClient: () => prisma,
+    hashPassword: async () => "unused",
+    verifyPassword: async () => true,
+  });
+
+  const result = await service.refresh(first.token);
+  assert.equal(typeof result.accessToken, "string");
+  assert.notEqual(result.refreshToken, first.token);
+  assert.equal(state.storedHash, hashRefreshToken(first.token));
+  assert.equal(state.replacementHash, hashRefreshToken(result.refreshToken));
+  await assert.rejects(
+    service.refresh(first.token),
+    (error) => error instanceof AppError && error.statusCode === 401,
+  );
+  assert.equal(state.updateCount, 1);
+});
+
+test("concurrent refresh requests using one token allow only one rotation", async () => {
+  const first = await generateToken("user-1", "refresh");
+  const state = { revoked: false, replacements: 0 };
+  const stored = {
+    id: "concurrent-token-1",
+    userId: "user-1",
+    expiresAt: new Date(first.expiresAt * 1000),
+    revokedAt: null,
+  };
+  const prisma = {
+    user: {
+      async findUnique() {
+        return { id: "user-1", status: "ACTIVE", deletedAt: null };
+      },
+    },
+    refreshToken: {
+      async findUnique() {
+        return stored;
+      },
+    },
+    async $transaction(operation) {
+      return operation({
+        refreshToken: {
+          async updateMany() {
+            await Promise.resolve();
+            if (state.revoked) return { count: 0 };
+            state.revoked = true;
+            return { count: 1 };
+          },
+          async create() {
+            state.replacements += 1;
+            return { id: "concurrent-token-2" };
+          },
+        },
+      });
+    },
+  };
+  const service = createAuthService({
+    getPrismaClient: () => prisma,
+    hashPassword: async () => "unused",
+    verifyPassword: async () => true,
+  });
+
+  const results = await Promise.allSettled([
+    service.refresh(first.token),
+    service.refresh(first.token),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter((result) => result.status === "rejected").length, 1);
+  assert.equal(state.replacements, 1);
+});
+
+test("expired refresh tokens are rejected before database rotation", async () => {
+  const expired = await generateToken("user-1", "refresh", 1_700_000_000);
+  let databaseRead = false;
+  const service = createAuthService({
+    getPrismaClient: () => {
+      databaseRead = true;
+      return {};
+    },
+    hashPassword: async () => "unused",
+    verifyPassword: async () => true,
+  });
+  await assert.rejects(
+    service.refresh(expired.token),
+    (error) => error instanceof AppError && error.statusCode === 401,
+  );
+  assert.equal(databaseRead, false);
+});
+
+test("authentication middleware rejects missing and malformed Bearer tokens", async () => {
+  const authenticate = createAuthenticationMiddleware(() => ({}));
+  for (const authorization of [undefined, "Token abc", "Bearer", "Bearer a b"]) {
+    let nextError;
+    await authenticate({ get: () => authorization }, createResponse(), (error) => {
+      nextError = error;
+    });
+    assert.ok(nextError instanceof AppError);
+    assert.equal(nextError.statusCode, 401);
+  }
+});
+
+test("authentication middleware rejects suspended and inactive users", async () => {
+  const access = await generateToken("user-1", "access");
+  for (const status of ["SUSPENDED", "INACTIVE"]) {
+    const authenticate = createAuthenticationMiddleware(() => ({
+      user: {
+        async findUnique() {
+          return {
+            id: "user-1",
+            email: "j@example.com",
+            firstName: "J",
+            lastName: "D",
+            role: "CUSTOMER",
+            status,
+            deletedAt: null,
+          };
+        },
+      },
+    }));
+    let nextError;
+    await authenticate({ get: () => `Bearer ${access.token}` }, createResponse(), (error) => {
+      nextError = error;
+    });
+    assert.ok(nextError instanceof AppError);
+    assert.equal(nextError.code, "ACCOUNT_INACTIVE");
+  }
+});
+
+test("authentication middleware forwards database lookup failures to the error handler", async () => {
+  const access = await generateToken("user-1", "access");
+  const databaseError = new Error("private database connection detail");
+  const authenticate = createAuthenticationMiddleware(() => ({
+    user: {
+      async findUnique() {
+        throw databaseError;
+      },
+    },
+  }));
+  let nextError;
+  await authenticate({ get: () => `Bearer ${access.token}` }, createResponse(), (error) => {
+    nextError = error;
+  });
+
+  assert.equal(nextError, databaseError);
+  const response = runErrorHandler(nextError);
+  assert.equal(response.statusCode, 500);
+  assert.deepEqual(response.body, {
+    success: false,
+    message: "Something went wrong",
+    errors: [],
+  });
+  assert.equal(JSON.stringify(response.body).includes("private database connection detail"), false);
+});
+
+test("logout clears refresh cookies with HttpOnly security options", async () => {
+  const response = createResponse();
+  const controller = createLogoutController(async () => {});
+  await controller({ cookies: {} }, response, () => {});
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.clearedCookies[0].name, refreshCookieName);
+  assert.equal(response.clearedCookies[0].options.httpOnly, true);
+  assert.equal(refreshCookieOptions().httpOnly, true);
+  assert.deepEqual(response.clearedCookies[0].options, refreshCookieOptions());
+});
+
+test("successful logout revokes the presented refresh token digest in the database", async () => {
+  const rawToken = "presented-refresh-token";
+  let update;
+  const service = createAuthService({
+    getPrismaClient: () => ({
+      refreshToken: {
+        async updateMany(input) {
+          update = input;
+          return { count: 1 };
+        },
+      },
+    }),
+    hashPassword: async () => "unused",
+    verifyPassword: async () => true,
+  });
+
+  await service.logout(rawToken);
+  assert.equal(update.where.tokenHash, hashRefreshToken(rawToken));
+  assert.equal(update.where.revokedAt, null);
+  assert.ok(update.data.revokedAt instanceof Date);
+});
+
+test("refresh endpoint rotates the cookie and returns the standard success envelope", async () => {
+  const response = createResponse();
+  const controller = createRefreshController(async () => ({
+    accessToken: "new-access-token",
+    refreshToken: "new-refresh-token",
+  }));
+  await controller({ cookies: { [refreshCookieName]: "old-refresh-token" } }, response, () => {});
+  assert.deepEqual(response.body, {
+    success: true,
+    message: "Token refreshed successfully",
+    data: { accessToken: "new-access-token" },
+  });
+  assert.equal(response.cookies[0].value, "new-refresh-token");
+  assert.equal(response.cookies[0].options.httpOnly, true);
+});
+
+test("refresh endpoint rejects a missing refresh cookie with the standard error envelope", async () => {
+  const response = createResponse();
+  const controller = createRefreshController(async () => {
+    throw new Error("Service should not be called");
+  });
+  let controllerError;
+  try {
+    await controller({ cookies: {} }, response, () => {});
+  } catch (error) {
+    controllerError = error;
+  }
+  const handled = runErrorHandler(controllerError);
+  assert.equal(handled.statusCode, 401);
+  assert.equal(handled.body.success, false);
+  assert.deepEqual(handled.body.errors[0], {
+    code: "INVALID_REFRESH_TOKEN",
+    message: "Refresh token cookie is missing.",
   });
 });
