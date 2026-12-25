@@ -1570,7 +1570,10 @@ test("JWTs include the required claims and verify for their expected type", asyn
 
 test("JWT verification rejects invalid signatures and expired access tokens", async () => {
   const access = await generateToken("user-1", "access", 1_900_000_000);
-  const modified = `${access.token.slice(0, -1)}${access.token.endsWith("a") ? "b" : "a"}`;
+  const [header, payload, signature] = access.token.split(".");
+  assert.ok(header && payload && signature);
+  const modifiedSignature = `${signature.startsWith("a") ? "b" : "a"}${signature.slice(1)}`;
+  const modified = `${header}.${payload}.${modifiedSignature}`;
   await assert.rejects(verifyToken(modified, "access", 1_900_000_001));
   await assert.rejects(verifyToken(access.token, "access", access.expiresAt + 1));
 });
