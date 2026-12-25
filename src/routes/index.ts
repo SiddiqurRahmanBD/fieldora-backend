@@ -13,6 +13,8 @@ import { serviceDiscoveryRoutes } from "../modules/services/discovery.routes.js"
 import { serviceCategoryDiscoveryRoutes } from "../modules/services/discovery-category.routes.js";
 import { adminUserRoutes } from "../modules/users/admin-user.routes.js";
 import { userRoutes } from "../modules/users/user.routes.js";
+import { adminWorkExecutionRoutes } from "../modules/work-execution/admin-work-execution.routes.js";
+import { technicianWorkExecutionRoutes } from "../modules/work-execution/technician-work-execution.routes.js";
 import { healthRoutes } from "./health.routes.js";
 
 export const apiV1Routes: ReturnType<typeof Router> = Router();
@@ -26,8 +28,10 @@ apiV1Routes.use("/services", serviceDiscoveryRoutes);
 apiV1Routes.use("/service-requests", customerServiceRequestRoutes);
 apiV1Routes.use("/admin/service-requests", adminServiceRequestRoutes);
 apiV1Routes.use("/admin/technicians", adminTechnicianRoutes);
+apiV1Routes.use("/admin/work-orders", adminWorkExecutionRoutes);
 apiV1Routes.use("/admin/work-orders", adminWorkOrderSchedulingRoutes);
 apiV1Routes.use("/admin/assignments", adminAssignmentRoutes);
 apiV1Routes.use("/admin/appointments", adminAppointmentRoutes);
 apiV1Routes.use("/technicians", technicianSchedulingRoutes);
+apiV1Routes.use("/technicians", technicianWorkExecutionRoutes);
 apiV1Routes.use(healthRoutes);
