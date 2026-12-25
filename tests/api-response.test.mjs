@@ -9,6 +9,8 @@ import { notFoundHandler } from "../dist/middleware/not-found.js";
 import { requestIdMiddleware } from "../dist/middleware/request-id.js";
 import { validate } from "../dist/middleware/validate.js";
 import {
+  createGoogleLinkController,
+  createGoogleLoginController,
   createLoginController,
   createLogoutController,
   createRefreshController,
@@ -16,6 +18,8 @@ import {
 } from "../dist/modules/auth/auth.controller.js";
 import { createAuthService } from "../dist/modules/auth/auth.service.js";
 import { refreshCookieName, refreshCookieOptions } from "../dist/modules/auth/cookie.js";
+import { googleLinkSchema, googleLoginSchema } from "../dist/modules/auth/google.schema.js";
+import { createGoogleTokenVerifier } from "../dist/modules/auth/google-token.js";
 import { generateToken, hashRefreshToken, verifyToken } from "../dist/modules/auth/jwt.js";
 import { loginSchema } from "../dist/modules/auth/login.schema.js";
 import { hashPassword, verifyPassword } from "../dist/modules/auth/password.js";
@@ -183,6 +187,97 @@ function createAuthServiceHarness({
   return { service, state };
 }
 
+function createGoogleAuthHarness({
+  existingUser = null,
+  linkedUser = null,
+  passwordMatches = true,
+  identity = {
+    subject: "google-subject-123",
+    email: "john@example.com",
+    givenName: "John",
+    familyName: "Doe",
+  },
+} = {}) {
+  const state = {
+    lookupWhere: undefined,
+    updatedUser: undefined,
+    createdUserData: undefined,
+    createdProfileData: undefined,
+    storedRefreshToken: undefined,
+    transactionCount: 0,
+    updateManyWhere: undefined,
+    updateManyData: undefined,
+    updateManyCount: 1,
+    passwordVerification: undefined,
+  };
+  const transaction = {
+    user: {
+      async create({ data }) {
+        state.createdUserData = data;
+        return {
+          id: "google-user-id",
+          email: data.email,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          role: data.role,
+        };
+      },
+      async updateMany({ where, data }) {
+        state.updateManyWhere = where;
+        state.updateManyData = data;
+        return { count: state.updateManyCount };
+      },
+    },
+    customerProfile: {
+      async create({ data }) {
+        state.createdProfileData = data;
+        return { id: "google-customer-profile-id" };
+      },
+    },
+  };
+  const prisma = {
+    user: {
+      async findFirst({ where }) {
+        state.lookupWhere = where;
+        return existingUser;
+      },
+      async findUnique({ where }) {
+        if (typeof where.id === "string") {
+          return existingUser?.id === where.id
+            ? existingUser
+            : linkedUser?.id === where.id
+              ? linkedUser
+              : null;
+        }
+        if (typeof where.googleSubject === "string") {
+          return linkedUser?.googleSubject === where.googleSubject ? linkedUser : null;
+        }
+        return null;
+      },
+    },
+    refreshToken: {
+      async create({ data }) {
+        state.storedRefreshToken = data;
+        return { id: "google-refresh-id" };
+      },
+    },
+    async $transaction(operation) {
+      state.transactionCount += 1;
+      return operation(transaction);
+    },
+  };
+  const service = createAuthService({
+    getPrismaClient: () => prisma,
+    hashPassword: async () => "$argon2id$generated-google-password-hash",
+    verifyPassword: async (passwordHash, password) => {
+      state.passwordVerification = { passwordHash, password };
+      return passwordMatches;
+    },
+    verifyGoogleToken: async () => identity,
+  });
+  return { service, state };
+}
+
 function parseLogin(input) {
   const result = loginSchema.safeParse(input);
   if (!result.success) {
@@ -212,6 +307,38 @@ async function runLoginController(input, service) {
     controllerError = error;
   }
   return { response, controllerError };
+}
+
+async function runGoogleLoginController(input, service) {
+  const validation = validate({ body: googleLoginSchema });
+  const request = { ...createRequest(), body: input };
+  let validationError;
+  validation(request, createResponse(), (error) => {
+    validationError = error;
+  });
+  if (validationError) return { validationError };
+
+  const controller = createGoogleLoginController(validation, service);
+  const response = createResponse();
+  let controllerError;
+  try {
+    await controller(request, response, () => {});
+  } catch (error) {
+    controllerError = error;
+  }
+  return { response, controllerError };
+}
+
+function makeGoogleTokenVerifier(payloadOrError) {
+  const calls = [];
+  const verifier = createGoogleTokenVerifier("google-client-id.apps.googleusercontent.com", {
+    async verifyIdToken(options) {
+      calls.push(options);
+      if (payloadOrError instanceof Error) throw payloadOrError;
+      return { getPayload: () => payloadOrError };
+    },
+  });
+  return { verifier, calls };
 }
 
 function parseRegistration(input) {
@@ -993,6 +1120,414 @@ test("login failures use the standardized generic error response", async () => {
     message: "Invalid email or password.",
     errors: [{ code: "INVALID_CREDENTIALS", message: "Invalid email or password." }],
   });
+});
+
+test("Google ID token verifier passes the configured client ID as audience", async () => {
+  const { verifier, calls } = makeGoogleTokenVerifier({
+    iss: "https://accounts.google.com",
+    aud: "google-client-id.apps.googleusercontent.com",
+    sub: "google-sub-123",
+    email: "JOHN@example.com",
+    email_verified: true,
+    given_name: "John",
+    family_name: "Doe",
+  });
+  const identity = await verifier("google-id-token");
+  assert.deepEqual(calls, [
+    { idToken: "google-id-token", audience: "google-client-id.apps.googleusercontent.com" },
+  ]);
+  assert.deepEqual(identity, {
+    subject: "google-sub-123",
+    email: "john@example.com",
+    givenName: "John",
+    familyName: "Doe",
+  });
+});
+
+test("Google ID token verifier rejects invalid signature, audience, and expiry errors", async () => {
+  for (const message of ["Invalid token signature", "Wrong recipient", "Token used too late"]) {
+    const { verifier } = makeGoogleTokenVerifier(new Error(message));
+    await assert.rejects(
+      verifier("invalid-google-token"),
+      (error) => error instanceof AppError && error.code === "INVALID_GOOGLE_TOKEN",
+    );
+  }
+});
+
+test("Google ID token verifier rejects missing email and unverified email claims", async () => {
+  const baseClaims = {
+    iss: "https://accounts.google.com",
+    aud: "google-client-id.apps.googleusercontent.com",
+    sub: "google-sub-123",
+  };
+  for (const payload of [
+    { ...baseClaims, email_verified: true },
+    { ...baseClaims, email: "john@example.com", email_verified: false },
+  ]) {
+    const { verifier } = makeGoogleTokenVerifier(payload);
+    await assert.rejects(
+      verifier("google-id-token"),
+      (error) => error instanceof AppError && error.code === "INVALID_GOOGLE_TOKEN",
+    );
+  }
+});
+
+test("Google login registers a verified customer and issues standard JWT session tokens", async () => {
+  const { service, state } = createGoogleAuthHarness();
+  const result = await service.googleLogin("google-id-token");
+
+  assert.deepEqual(state.lookupWhere, {
+    email: { equals: "john@example.com", mode: "insensitive" },
+  });
+  assert.deepEqual(state.createdUserData, {
+    email: "john@example.com",
+    googleSubject: "google-subject-123",
+    emailVerified: true,
+    passwordHash: "$argon2id$generated-google-password-hash",
+    firstName: "John",
+    lastName: "Doe",
+    role: "CUSTOMER",
+  });
+  assert.deepEqual(state.createdProfileData, { userId: "google-user-id" });
+  assert.equal(state.transactionCount, 1);
+  assert.equal(result.user.role, "CUSTOMER");
+  assert.equal(typeof result.accessToken, "string");
+  assert.equal(typeof result.refreshToken, "string");
+  assert.equal(state.storedRefreshToken.tokenHash, hashRefreshToken(result.refreshToken));
+  assert.notEqual(state.storedRefreshToken.tokenHash, result.refreshToken);
+});
+
+test("Google login finds a linked Google identity by subject and preserves its role", async () => {
+  const existingUser = {
+    id: "existing-customer-id",
+    email: "john@example.com",
+    firstName: "John",
+    lastName: "Doe",
+    role: "CUSTOMER",
+    status: "ACTIVE",
+    deletedAt: null,
+    googleSubject: "google-subject-123",
+  };
+  const { service, state } = createGoogleAuthHarness({ linkedUser: existingUser });
+  const result = await service.googleLogin("verified-google-id-token");
+
+  assert.deepEqual(state.lookupWhere, undefined);
+  assert.equal(state.transactionCount, 0);
+  assert.equal(result.user.id, existingUser.id);
+  assert.equal(result.user.role, "CUSTOMER");
+  assert.equal(typeof result.refreshToken, "string");
+});
+
+test("Google login returns 409 for an existing password account and issues no session", async () => {
+  const existingUser = {
+    id: "password-user-id",
+    email: "john@example.com",
+    firstName: "John",
+    lastName: "Doe",
+    role: "CUSTOMER",
+    status: "ACTIVE",
+    deletedAt: null,
+    emailVerified: true,
+    googleSubject: null,
+  };
+  const { service, state } = createGoogleAuthHarness({ existingUser });
+  await assert.rejects(
+    service.googleLogin("verified-google-id-token"),
+    (error) => error instanceof AppError && error.code === "GOOGLE_LINK_REQUIRED",
+  );
+  assert.equal(state.storedRefreshToken, undefined);
+  assert.equal(state.transactionCount, 0);
+});
+
+test("Google login rejects suspended and inactive linked accounts", async () => {
+  for (const status of ["SUSPENDED", "INACTIVE"]) {
+    const { service, state } = createGoogleAuthHarness({
+      linkedUser: {
+        id: "existing-user-id",
+        email: "john@example.com",
+        firstName: "John",
+        lastName: "Doe",
+        role: "CUSTOMER",
+        status,
+        deletedAt: null,
+        googleSubject: "google-subject-123",
+      },
+    });
+    await assert.rejects(
+      service.googleLogin("verified-google-id-token"),
+      (error) => error instanceof AppError && error.code === "ACCOUNT_INACTIVE",
+    );
+    assert.equal(state.storedRefreshToken, undefined);
+  }
+});
+
+test("Google login preserves CUSTOMER, TECHNICIAN, and ADMIN roles for linked identities", async () => {
+  for (const role of ["CUSTOMER", "TECHNICIAN", "ADMIN"]) {
+    const { service } = createGoogleAuthHarness({
+      linkedUser: {
+        id: `linked-${role.toLowerCase()}`,
+        email: "john@example.com",
+        firstName: "John",
+        lastName: "Doe",
+        role,
+        status: "ACTIVE",
+        deletedAt: null,
+        googleSubject: "google-subject-123",
+      },
+    });
+    const result = await service.googleLogin("verified-google-id-token");
+    assert.equal(result.user.role, role);
+  }
+});
+
+test("password-confirmed Google linking updates only the authenticated user's identity", async () => {
+  const existingUser = {
+    id: "password-account-id",
+    email: "john@example.com",
+    firstName: "John",
+    lastName: "Doe",
+    role: "CUSTOMER",
+    status: "ACTIVE",
+    deletedAt: null,
+    passwordHash: "$argon2id$current-account-password-hash",
+    googleSubject: null,
+  };
+  const { service, state } = createGoogleAuthHarness({ existingUser });
+  const result = await service.linkGoogleAccount(
+    existingUser.id,
+    "CurrentPassword123!",
+    "verified-google-id-token",
+  );
+
+  assert.deepEqual(state.passwordVerification, {
+    passwordHash: existingUser.passwordHash,
+    password: "CurrentPassword123!",
+  });
+  assert.equal(state.transactionCount, 1);
+  assert.equal(state.updateManyWhere.id, existingUser.id);
+  assert.equal(state.updateManyWhere.googleSubject, null);
+  assert.deepEqual(state.updateManyData, {
+    googleSubject: "google-subject-123",
+    emailVerified: true,
+  });
+  assert.equal(result.user.id, existingUser.id);
+  assert.equal(result.linked, true);
+});
+
+test("Google linking rejects a wrong current password", async () => {
+  const { service, state } = createGoogleAuthHarness({
+    existingUser: {
+      id: "password-account-id",
+      email: "john@example.com",
+      firstName: "John",
+      lastName: "Doe",
+      role: "CUSTOMER",
+      status: "ACTIVE",
+      deletedAt: null,
+      passwordHash: "$argon2id$current-account-password-hash",
+      googleSubject: null,
+    },
+    passwordMatches: false,
+  });
+  await assert.rejects(
+    service.linkGoogleAccount("password-account-id", "wrong-password", "verified-token"),
+    (error) => error instanceof AppError && error.code === "INVALID_CREDENTIALS",
+  );
+  assert.equal(state.transactionCount, 0);
+});
+
+test("Google linking rejects a verified email that does not match the authenticated account", async () => {
+  const { service, state } = createGoogleAuthHarness({
+    existingUser: {
+      id: "password-account-id",
+      email: "john@example.com",
+      firstName: "John",
+      lastName: "Doe",
+      role: "CUSTOMER",
+      status: "ACTIVE",
+      deletedAt: null,
+      passwordHash: "$argon2id$current-account-password-hash",
+      googleSubject: null,
+    },
+    identity: {
+      subject: "google-subject-123",
+      email: "different@example.com",
+      givenName: "John",
+      familyName: "Doe",
+    },
+  });
+  await assert.rejects(
+    service.linkGoogleAccount("password-account-id", "CurrentPassword123!", "verified-token"),
+    (error) => error instanceof AppError && error.code === "GOOGLE_EMAIL_MISMATCH",
+  );
+  assert.equal(state.transactionCount, 0);
+});
+
+test("Google linking rejects identities already owned by another user or a different identity", async () => {
+  const currentUser = {
+    id: "password-account-id",
+    email: "john@example.com",
+    firstName: "John",
+    lastName: "Doe",
+    role: "CUSTOMER",
+    status: "ACTIVE",
+    deletedAt: null,
+    passwordHash: "$argon2id$current-account-password-hash",
+    googleSubject: null,
+  };
+  const otherOwnerHarness = createGoogleAuthHarness({
+    existingUser: currentUser,
+    linkedUser: {
+      id: "other-account-id",
+      googleSubject: "google-subject-123",
+    },
+  });
+  await assert.rejects(
+    otherOwnerHarness.service.linkGoogleAccount(
+      currentUser.id,
+      "CurrentPassword123!",
+      "verified-token",
+    ),
+    (error) => error instanceof AppError && error.code === "GOOGLE_IDENTITY_CONFLICT",
+  );
+
+  const alreadyLinkedHarness = createGoogleAuthHarness({
+    existingUser: { ...currentUser, googleSubject: "different-google-subject" },
+  });
+  await assert.rejects(
+    alreadyLinkedHarness.service.linkGoogleAccount(
+      currentUser.id,
+      "CurrentPassword123!",
+      "verified-token",
+    ),
+    (error) => error instanceof AppError && error.code === "GOOGLE_IDENTITY_CONFLICT",
+  );
+});
+
+test("Google linking rejects inactive and suspended accounts", async () => {
+  for (const status of ["INACTIVE", "SUSPENDED"]) {
+    const { service, state } = createGoogleAuthHarness({
+      existingUser: {
+        id: "password-account-id",
+        email: "john@example.com",
+        firstName: "John",
+        lastName: "Doe",
+        role: "CUSTOMER",
+        status,
+        deletedAt: null,
+        passwordHash: "$argon2id$current-account-password-hash",
+        googleSubject: null,
+      },
+    });
+    await assert.rejects(
+      service.linkGoogleAccount("password-account-id", "CurrentPassword123!", "verified-token"),
+      (error) => error instanceof AppError && error.code === "ACCOUNT_INACTIVE",
+    );
+    assert.equal(state.transactionCount, 0);
+  }
+});
+
+test("Google login request validation rejects missing tokens and client-provided roles", () => {
+  for (const body of [{}, { idToken: "token", role: "ADMIN" }]) {
+    const result = runValidation({ body: googleLoginSchema }, { body });
+    assert.ok(result.error instanceof z.ZodError);
+  }
+});
+
+test("Google login controller returns standard safe success data and sets the refresh cookie", async () => {
+  const user = {
+    id: "google-user-id",
+    name: "John Doe",
+    email: "john@example.com",
+    role: "CUSTOMER",
+  };
+  const { response, controllerError } = await runGoogleLoginController(
+    { idToken: "verified-google-id-token" },
+    async () => ({ user, accessToken: "access-token", refreshToken: "refresh-token" }),
+  );
+
+  assert.equal(controllerError, undefined);
+  assert.deepEqual(response.body, {
+    success: true,
+    message: "Google login successful",
+    data: { user, accessToken: "access-token" },
+  });
+  assert.equal(response.cookies[0].name, refreshCookieName);
+  assert.equal(response.cookies[0].value, "refresh-token");
+  assert.equal(response.cookies[0].options.httpOnly, true);
+});
+
+test("Google link controller uses the authenticated user ID and standard success envelope", async () => {
+  const validation = validate({ body: googleLinkSchema });
+  const request = {
+    ...createRequest(),
+    body: { idToken: "verified-token", currentPassword: "CurrentPassword123!" },
+    authenticatedUser: { id: "authenticated-user-id" },
+  };
+  validation(request, createResponse(), () => {});
+  let serviceArguments;
+  const controller = createGoogleLinkController(validation, async (...args) => {
+    serviceArguments = args;
+    return {
+      user: {
+        id: args[0],
+        name: "John Doe",
+        email: "john@example.com",
+        role: "CUSTOMER",
+      },
+      linked: true,
+    };
+  });
+  const response = createResponse();
+  await controller(request, response, () => {});
+
+  assert.deepEqual(serviceArguments, [
+    "authenticated-user-id",
+    "CurrentPassword123!",
+    "verified-token",
+  ]);
+  assert.deepEqual(response.body, {
+    success: true,
+    message: "Google account linked successfully",
+    data: {
+      user: {
+        id: "authenticated-user-id",
+        name: "John Doe",
+        email: "john@example.com",
+        role: "CUSTOMER",
+      },
+      linked: true,
+    },
+  });
+});
+
+test("Google link validation rejects client user IDs, roles, and missing password", () => {
+  for (const body of [
+    { idToken: "token", currentPassword: "password", userId: "other-user" },
+    { idToken: "token", currentPassword: "password", role: "ADMIN" },
+    { idToken: "token" },
+  ]) {
+    const result = runValidation({ body: googleLinkSchema }, { body });
+    assert.ok(result.error instanceof z.ZodError);
+  }
+});
+
+test("Google login verification errors use the standard safe error envelope", async () => {
+  const { verifier } = makeGoogleTokenVerifier(new Error("Google verifier internal detail"));
+  let error;
+  try {
+    await verifier("invalid-token");
+  } catch (caught) {
+    error = caught;
+  }
+  const response = runErrorHandler(error);
+  assert.equal(response.statusCode, 401);
+  assert.deepEqual(response.body, {
+    success: false,
+    message: "Google ID token is invalid.",
+    errors: [{ code: "INVALID_GOOGLE_TOKEN", message: "Google ID token is invalid." }],
+  });
+  assert.equal(JSON.stringify(response.body).includes("Google verifier internal detail"), false);
 });
 
 test("JWTs include the required claims and verify for their expected type", async () => {

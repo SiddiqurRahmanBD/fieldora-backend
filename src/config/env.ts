@@ -20,6 +20,7 @@ const environmentSchema = z
       .default("30d"),
     JWT_ISSUER: z.string().min(1).default("fieldora-backend"),
     JWT_AUDIENCE: z.string().min(1).default("fieldora-client"),
+    GOOGLE_CLIENT_ID: z.string().min(1).optional(),
     REFRESH_COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).default("lax"),
     CLIENT_URL: z.string().min(1).default("http://localhost:5173"),
     STRIPE_SECRET_KEY: optionalSecret,

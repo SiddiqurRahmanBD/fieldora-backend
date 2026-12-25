@@ -4,7 +4,10 @@ import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendSuccess } from "../../shared/utils/api-response.js";
 import {
+  type AuthenticatedUser,
+  googleLogin,
   type LoginResult,
+  linkGoogleAccount,
   login,
   logout,
   type RefreshedSession,
@@ -13,6 +16,7 @@ import {
   registerCustomer,
 } from "./auth.service.js";
 import { refreshCookieName, refreshCookieOptions } from "./cookie.js";
+import type { googleLinkSchema, googleLoginSchema } from "./google.schema.js";
 import type { loginSchema } from "./login.schema.js";
 import type { registerCustomerSchema } from "./registration.schema.js";
 
@@ -27,6 +31,12 @@ type RegistrationService = (
 type LoginValidation = ValidationMiddleware<{ body: typeof loginSchema }>;
 
 type LoginService = (input: z.output<typeof loginSchema>) => Promise<LoginResult>;
+type GoogleLoginService = (idToken: string) => Promise<LoginResult>;
+type GoogleLinkService = (
+  userId: string,
+  currentPassword: string,
+  idToken: string,
+) => Promise<{ user: AuthenticatedUser; linked: boolean }>;
 type RefreshService = (token: string) => Promise<RefreshedSession>;
 type LogoutService = (token: string | undefined) => Promise<void>;
 
@@ -52,6 +62,39 @@ export function createLoginController(
     sendSuccess(response, "Login successful", {
       user: result.user,
       accessToken: result.accessToken,
+    });
+  };
+}
+
+export function createGoogleLoginController(
+  validation: ValidationMiddleware<{ body: typeof googleLoginSchema }>,
+  service: GoogleLoginService = googleLogin,
+): RequestHandler {
+  return async (request, response) => {
+    const { body } = validation.getData(request);
+    const result = await service(body.idToken);
+    response.cookie(refreshCookieName, result.refreshToken, refreshCookieOptions());
+    sendSuccess(response, "Google login successful", {
+      user: result.user,
+      accessToken: result.accessToken,
+    });
+  };
+}
+
+export function createGoogleLinkController(
+  validation: ValidationMiddleware<{ body: typeof googleLinkSchema }>,
+  service: GoogleLinkService = linkGoogleAccount,
+): RequestHandler {
+  return async (request, response) => {
+    const userId = request.authenticatedUser?.id;
+    if (!userId) {
+      throw new AppError("Authentication is required.", 401, "AUTHENTICATION_REQUIRED");
+    }
+    const { body } = validation.getData(request);
+    const result = await service(userId, body.currentPassword, body.idToken);
+    sendSuccess(response, "Google account linked successfully", {
+      user: result.user,
+      linked: result.linked,
     });
   };
 }
