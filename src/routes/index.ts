@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { authRoutes } from "../modules/auth/index.js";
+import { adminInvoiceRoutes } from "../modules/invoices/admin-invoice.routes.js";
+import { customerInvoiceRoutes } from "../modules/invoices/customer-invoice.routes.js";
 import { adminAppointmentRoutes } from "../modules/scheduling/admin-appointment.routes.js";
 import { adminAssignmentRoutes } from "../modules/scheduling/admin-assignment.routes.js";
 import { adminTechnicianRoutes } from "../modules/scheduling/admin-technician.routes.js";
@@ -30,6 +32,8 @@ apiV1Routes.use("/admin/service-requests", adminServiceRequestRoutes);
 apiV1Routes.use("/admin/technicians", adminTechnicianRoutes);
 apiV1Routes.use("/admin/work-orders", adminWorkExecutionRoutes);
 apiV1Routes.use("/admin/work-orders", adminWorkOrderSchedulingRoutes);
+apiV1Routes.use("/admin", adminInvoiceRoutes);
+apiV1Routes.use("/customers", customerInvoiceRoutes);
 apiV1Routes.use("/admin/assignments", adminAssignmentRoutes);
 apiV1Routes.use("/admin/appointments", adminAppointmentRoutes);
 apiV1Routes.use("/technicians", technicianSchedulingRoutes);
