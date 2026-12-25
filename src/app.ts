@@ -7,6 +7,7 @@ import { logger } from "./lib/logger.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
+import { stripeWebhookRoutes } from "./modules/payments/stripe-webhook.routes.js";
 import { apiV1Routes } from "./routes/index.js";
 import { AppError } from "./shared/errors/app-error.js";
 import { sendSuccess } from "./shared/utils/api-response.js";
@@ -60,6 +61,7 @@ app.use(
     },
   }),
 );
+app.use("/api/v1/payments/stripe/webhook", stripeWebhookRoutes);
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 

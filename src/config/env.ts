@@ -2,6 +2,10 @@ import "dotenv/config";
 import { z } from "zod";
 
 const optionalSecret = z.string().min(1).optional();
+const httpUrl = z
+  .string()
+  .url()
+  .refine((value) => ["http:", "https:"].includes(new URL(value).protocol));
 
 const environmentSchema = z
   .object({
@@ -25,6 +29,8 @@ const environmentSchema = z
     CLIENT_URL: z.string().min(1).default("http://localhost:5173"),
     STRIPE_SECRET_KEY: optionalSecret,
     STRIPE_WEBHOOK_SECRET: optionalSecret,
+    STRIPE_SUCCESS_URL: httpUrl.optional(),
+    STRIPE_CANCEL_URL: httpUrl.optional(),
     CLOUDINARY_CLOUD_NAME: optionalSecret,
     CLOUDINARY_API_KEY: optionalSecret,
     CLOUDINARY_API_SECRET: optionalSecret,
@@ -51,6 +57,61 @@ const environmentSchema = z
         path: ["REFRESH_COOKIE_SAME_SITE"],
         message: "REFRESH_COOKIE_SAME_SITE=none requires production Secure cookies.",
       });
+    }
+
+    const stripeValues = [
+      configuration.STRIPE_SECRET_KEY,
+      configuration.STRIPE_WEBHOOK_SECRET,
+      configuration.STRIPE_SUCCESS_URL,
+      configuration.STRIPE_CANCEL_URL,
+    ];
+    if (stripeValues.some((value) => value !== undefined)) {
+      if (!configuration.STRIPE_SECRET_KEY) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_SECRET_KEY"],
+          message: "Stripe Test Mode requires a secret key.",
+        });
+      } else if (!configuration.STRIPE_SECRET_KEY.startsWith("sk_test_")) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_SECRET_KEY"],
+          message: "Stripe Test Mode requires an sk_test_ secret key.",
+        });
+      }
+      if (!configuration.STRIPE_WEBHOOK_SECRET) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_WEBHOOK_SECRET"],
+          message: "Stripe Test Mode requires a webhook signing secret.",
+        });
+      } else if (!configuration.STRIPE_WEBHOOK_SECRET.startsWith("whsec_")) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_WEBHOOK_SECRET"],
+          message: "Stripe webhook signing secret must use the whsec_ prefix.",
+        });
+      }
+      if (!configuration.STRIPE_SUCCESS_URL) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_SUCCESS_URL"],
+          message: "Stripe Test Mode requires a success URL.",
+        });
+      } else if (!configuration.STRIPE_SUCCESS_URL.includes("{CHECKOUT_SESSION_ID}")) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_SUCCESS_URL"],
+          message: "Stripe success URL must include {CHECKOUT_SESSION_ID}.",
+        });
+      }
+      if (!configuration.STRIPE_CANCEL_URL) {
+        context.addIssue({
+          code: "custom",
+          path: ["STRIPE_CANCEL_URL"],
+          message: "Stripe Test Mode requires a cancellation URL.",
+        });
+      }
     }
   });
 

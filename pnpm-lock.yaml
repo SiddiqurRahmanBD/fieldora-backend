@@ -38,6 +38,9 @@ importers:
       pino:
         specifier: 9.7.0
         version: 9.7.0
+      stripe:
+        specifier: ^23.4.0
+        version: 23.4.0(@types/node@24.10.0)
       zod:
         specifier: 3.25.76
         version: 3.25.76
@@ -892,6 +895,15 @@ packages:
     resolution: {integrity: sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw==}
     engines: {node: '>= 0.8'}
 
+  stripe@23.4.0:
+    resolution: {integrity: sha512-9TCSxe0M1pQheiq1CwF0at7AOLZn3FWQma5KOk3k239jNZRMbknTsMeNPQO2xCxXEzDAoYn9LNznScfroZq91A==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      '@types/node': '>=20'
+    peerDependenciesMeta:
+      '@types/node':
+        optional: true
+
   thread-stream@3.2.0:
     resolution: {integrity: sha512-zLBvqpwr4Esa0kRjcrzGU6zL25lePWaCLMx0RQFrmteozIfeNdaMLpG5U7PeHzvlFkAWaRKA9/KVW4F60iB+qw==}
 
@@ -1744,6 +1756,10 @@ snapshots:
   split2@4.2.0: {}
 
   statuses@2.0.2: {}
+
+  stripe@23.4.0(@types/node@24.10.0):
+    optionalDependencies:
+      '@types/node': 24.10.0
 
   thread-stream@3.2.0:
     dependencies:
