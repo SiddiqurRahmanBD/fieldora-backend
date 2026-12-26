@@ -1578,14 +1578,52 @@ test("JWT verification rejects invalid signatures and expired access tokens", as
   await assert.rejects(verifyToken(access.token, "access", access.expiresAt + 1));
 });
 
+function validProductionEnvironment(overrides = {}) {
+  return {
+    NODE_ENV: "production",
+    UPSTASH_REDIS_REST_URL: "https://test-redis.upstash.io",
+    UPSTASH_REDIS_REST_TOKEN: "synthetic-test-redis-token",
+    RATE_LIMIT_HMAC_SECRET: Buffer.alloc(32, 9).toString("base64url"),
+    ...overrides,
+  };
+}
+
+test("production environment validation requires both JWT secrets", () => {
+  assert.throws(
+    () => validateEnvironmentConfiguration(validProductionEnvironment()),
+    (error) =>
+      error.message.includes("JWT_ACCESS_SECRET") && error.message.includes("JWT_REFRESH_SECRET"),
+  );
+  assert.throws(
+    () =>
+      validateEnvironmentConfiguration(
+        validProductionEnvironment({
+          JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+        }),
+      ),
+    (error) => error.message.includes("JWT_REFRESH_SECRET"),
+  );
+  assert.throws(
+    () =>
+      validateEnvironmentConfiguration(
+        validProductionEnvironment({
+          JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
+        }),
+      ),
+    (error) => error.message.includes("JWT_ACCESS_SECRET"),
+  );
+});
+
 test("environment validation rejects identical JWT secrets without exposing their values", () => {
   const sameSecret = "same-test-secret-with-more-than-32-characters";
   assert.throws(
     () =>
-      validateEnvironmentConfiguration({
-        JWT_ACCESS_SECRET: sameSecret,
-        JWT_REFRESH_SECRET: sameSecret,
-      }),
+      validateEnvironmentConfiguration(
+        validProductionEnvironment({
+          JWT_ACCESS_SECRET: sameSecret,
+          JWT_REFRESH_SECRET: sameSecret,
+        }),
+      ),
     (error) => {
       assert.match(error.message, /JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different/);
       assert.equal(error.message.includes(sameSecret), false);
@@ -1594,13 +1632,57 @@ test("environment validation rejects identical JWT secrets without exposing thei
   );
 });
 
-test("environment validation accepts distinct JWT secrets", () => {
-  const configuration = validateEnvironmentConfiguration({
-    JWT_ACCESS_SECRET: "different-access-secret-with-32-characters",
-    JWT_REFRESH_SECRET: "different-refresh-secret-with-32-characters",
-  });
-  assert.equal(configuration.JWT_ACCESS_SECRET, "different-access-secret-with-32-characters");
-  assert.equal(configuration.JWT_REFRESH_SECRET, "different-refresh-secret-with-32-characters");
+test("production environment validation accepts distinct JWT secrets of at least 32 characters", () => {
+  assert.doesNotThrow(() =>
+    validateEnvironmentConfiguration(
+      validProductionEnvironment({
+        JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+        JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
+      }),
+    ),
+  );
+});
+
+test("production environment validation rejects a short JWT secret", () => {
+  assert.throws(
+    () =>
+      validateEnvironmentConfiguration(
+        validProductionEnvironment({
+          JWT_ACCESS_SECRET: "synthetic-short",
+          JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
+        }),
+      ),
+    (error) => error.message.includes("JWT_ACCESS_SECRET") && error.message.includes("32"),
+  );
+});
+
+test("Vercel Production and Preview require JWT secrets regardless of NODE_ENV", () => {
+  for (const deployment of [
+    { NODE_ENV: "development", VERCEL: "1", VERCEL_ENV: "production" },
+    { NODE_ENV: "test", VERCEL: "1", VERCEL_ENV: "preview" },
+  ]) {
+    assert.throws(
+      () => validateEnvironmentConfiguration(validProductionEnvironment(deployment)),
+      (error) =>
+        error.message.includes("JWT_ACCESS_SECRET") && error.message.includes("JWT_REFRESH_SECRET"),
+      deployment.VERCEL_ENV,
+    );
+    assert.doesNotThrow(() =>
+      validateEnvironmentConfiguration(
+        validProductionEnvironment({
+          ...deployment,
+          JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+          JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
+        }),
+      ),
+    );
+  }
+});
+
+test("development environment validation remains compatible without JWT secrets", () => {
+  const configuration = validateEnvironmentConfiguration({ NODE_ENV: "development" });
+  assert.equal(configuration.JWT_ACCESS_SECRET, undefined);
+  assert.equal(configuration.JWT_REFRESH_SECRET, undefined);
 });
 
 test("JWT verification rejects invalid issuer and audience", async () => {
@@ -1643,6 +1725,8 @@ test("SameSite=None requires production Secure cookie configuration", () => {
       UPSTASH_REDIS_REST_URL: "https://test-redis.upstash.io",
       UPSTASH_REDIS_REST_TOKEN: "test-token",
       RATE_LIMIT_HMAC_SECRET: Buffer.alloc(32, 8).toString("base64url"),
+      JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+      JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
     }).REFRESH_COOKIE_SAME_SITE,
     "none",
   );

@@ -52,6 +52,18 @@ const environmentSchema = z
   })
   .superRefine((configuration, context) => {
     const sharedRateLimitStoreRequired = requiresSharedRateLimitStore(configuration);
+    if (isProductionLikeDeployment(configuration)) {
+      for (const key of ["JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET"] as const) {
+        if (!configuration[key]) {
+          context.addIssue({
+            code: "custom",
+            path: [key],
+            message: "JWT access and refresh secrets are required in production-like deployments.",
+          });
+        }
+      }
+    }
+
     const upstashValues = [
       configuration.UPSTASH_REDIS_REST_URL,
       configuration.UPSTASH_REDIS_REST_TOKEN,

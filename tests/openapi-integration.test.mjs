@@ -13,6 +13,8 @@ const validProductionRateLimitConfiguration = {
   UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
   UPSTASH_REDIS_REST_TOKEN: "openapi-test-redis-token",
   RATE_LIMIT_HMAC_SECRET: Buffer.alloc(32, 9).toString("base64url"),
+  JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+  JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
 };
 
 function getOperations(document) {

@@ -238,6 +238,8 @@ test("production and Vercel production require HTTPS Redis and a dedicated Base6
     NODE_ENV: "production",
     UPSTASH_REDIS_REST_TOKEN: Buffer.alloc(32, 6).toString("base64url"),
     RATE_LIMIT_HMAC_SECRET: TEST_HMAC_SECRET,
+    JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+    JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
   };
   assert.equal(
     validateEnvironmentConfiguration({
@@ -324,6 +326,8 @@ test("production and Vercel production require HTTPS Redis and a dedicated Base6
       UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
       UPSTASH_REDIS_REST_TOKEN: "test-upstash-token-not-a-credential",
       RATE_LIMIT_HMAC_SECRET: TEST_HMAC_SECRET,
+      JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+      JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
     }),
   );
   assert.throws(
@@ -404,6 +408,8 @@ test("Vercel proxy mode requires runtime and deployment indicators", () => {
       UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
       UPSTASH_REDIS_REST_TOKEN: "test-upstash-token-not-a-credential",
       RATE_LIMIT_HMAC_SECRET: TEST_HMAC_SECRET,
+      JWT_ACCESS_SECRET: "synthetic-access-secret-with-32-or-more-characters",
+      JWT_REFRESH_SECRET: "synthetic-refresh-secret-with-32-or-more-characters",
     }).RATE_LIMIT_TRUSTED_PROXY,
     "vercel",
   );
