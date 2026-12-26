@@ -21,3 +21,9 @@ Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SEC
 Uploads accept a single JPEG, PNG, or WEBP image with a maximum size of 5 MB. Assets use Cloudinary's authenticated delivery type. The database stores the Cloudinary public ID in `WorkOrderAttachment.storageKey` and never stores an unrestricted public URL. Customers currently receive attachment metadata only; customer image delivery is deferred.
 
 No Prisma schema change or migration draft was needed for this integration. No migration was applied.
+
+## Initial Admin and demo setup
+
+Public registration and Google registration create `CUSTOMER` accounts only. There is no public Admin registration or role-assignment endpoint. To provision the initial Admin, provide a valid PostgreSQL `DATABASE_URL` through the operator's private runtime environment and run `pnpm admin:bootstrap`. The interactive CLI collects the Admin name and email and prompts for the password twice without displaying it. See [authentication and Admin provisioning](src/modules/auth/README.md) for the workflow and recovery notes.
+
+The bootstrap command refuses to create an Admin if any Admin record exists, including inactive and soft-deleted accounts. For an evaluation demo, provision the account with this command and share its login details privately through the approved evaluator channel. Do not commit or publish real demo credentials or default passwords.
