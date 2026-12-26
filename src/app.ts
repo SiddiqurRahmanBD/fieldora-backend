@@ -9,6 +9,7 @@ import { notFoundHandler } from "./middleware/not-found.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { stripeWebhookRoutes } from "./modules/payments/stripe-webhook.routes.js";
 import { apiV1Routes } from "./routes/index.js";
+import { openApiRoutes } from "./routes/openapi.routes.js";
 import { AppError } from "./shared/errors/app-error.js";
 import { sendSuccess } from "./shared/utils/api-response.js";
 import { httpStatus } from "./shared/utils/http.js";
@@ -80,5 +81,6 @@ app.get("/health", (_request, response) => {
 });
 
 app.use("/api/v1", apiV1Routes);
+app.use(openApiRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);

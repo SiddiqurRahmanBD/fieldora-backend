@@ -10,6 +10,7 @@ const httpUrl = z
 const environmentSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    OPENAPI_DOCS_ENABLED: z.enum(["true", "false"]).optional(),
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
     DATABASE_URL: z.string().min(1).optional(),
     JWT_ACCESS_SECRET: z.string().min(32).optional(),
@@ -150,6 +151,18 @@ export function validateEnvironmentConfiguration(input: NodeJS.ProcessEnv) {
   return result.data;
 }
 
+type DocumentationEnvironment = Pick<
+  ReturnType<typeof validateEnvironmentConfiguration>,
+  "NODE_ENV" | "OPENAPI_DOCS_ENABLED"
+>;
+
+export function isOpenApiDocsEnabled(configuration: DocumentationEnvironment): boolean {
+  if (configuration.OPENAPI_DOCS_ENABLED !== undefined) {
+    return configuration.OPENAPI_DOCS_ENABLED === "true";
+  }
+  return configuration.NODE_ENV !== "production";
+}
+
 function normalizeHttpOrigin(value: string): string {
   const origin = value.trim();
   if (!/^https?:\/\/[^/?#]+$/i.test(origin)) {
@@ -186,9 +199,11 @@ if (configuredOrigins.some((origin) => !origin)) {
 }
 
 const clientOrigins = [...new Set(configuredOrigins.map(normalizeHttpOrigin))];
+const openApiDocsEnabled = isOpenApiDocsEnabled(parsedEnvironment);
 
 export const env = Object.freeze({
   ...parsedEnvironment,
+  OPENAPI_DOCS_ENABLED: openApiDocsEnabled,
   CLIENT_ORIGINS: clientOrigins,
 });
 
