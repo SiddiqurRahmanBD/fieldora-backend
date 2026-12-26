@@ -3,6 +3,12 @@ import { authenticate } from "../../middleware/authenticate.js";
 import { authorizeRoles } from "../../middleware/authorize.js";
 import { validate } from "../../middleware/validate.js";
 import {
+  createTechnicianAttachmentDeleteController,
+  createTechnicianAttachmentListController,
+  createTechnicianAttachmentUploadController,
+} from "./attachment.controller.js";
+import { parseAttachmentUpload, validateImageSignature } from "./attachment-upload.js";
+import {
   createArrivalController,
   createCompleteWorkController,
   createProgressController,
@@ -16,6 +22,7 @@ import {
   emptyWorkExecutionBodySchema,
   serviceReportSchema,
   technicianWorkOrderQuerySchema,
+  workOrderAttachmentParamsSchema,
   workOrderIdParamsSchema,
   workProgressSchema,
 } from "./work-execution.schemas.js";
@@ -23,6 +30,7 @@ import {
 export const technicianWorkExecutionRoutes: ReturnType<typeof Router> = Router();
 const listValidation = validate({ query: technicianWorkOrderQuerySchema });
 const paramsValidation = validate({ params: workOrderIdParamsSchema });
+const attachmentValidation = validate({ params: workOrderAttachmentParamsSchema });
 const emptyValidation = validate({
   params: workOrderIdParamsSchema,
   body: emptyWorkExecutionBodySchema,
@@ -45,6 +53,23 @@ technicianWorkExecutionRoutes.get(
   "/me/work-orders/:workOrderId/reports",
   paramsValidation,
   createTechnicianReportsController(paramsValidation),
+);
+technicianWorkExecutionRoutes.post(
+  "/me/work-orders/:workOrderId/attachments",
+  paramsValidation,
+  parseAttachmentUpload,
+  validateImageSignature,
+  createTechnicianAttachmentUploadController(paramsValidation),
+);
+technicianWorkExecutionRoutes.get(
+  "/me/work-orders/:workOrderId/attachments",
+  paramsValidation,
+  createTechnicianAttachmentListController(paramsValidation),
+);
+technicianWorkExecutionRoutes.delete(
+  "/me/work-orders/:workOrderId/attachments/:attachmentId",
+  attachmentValidation,
+  createTechnicianAttachmentDeleteController(attachmentValidation),
 );
 technicianWorkExecutionRoutes.post(
   "/me/work-orders/:workOrderId/arrival",

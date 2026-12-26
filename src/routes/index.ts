@@ -18,6 +18,7 @@ import { serviceCategoryDiscoveryRoutes } from "../modules/services/discovery-ca
 import { adminUserRoutes } from "../modules/users/admin-user.routes.js";
 import { userRoutes } from "../modules/users/user.routes.js";
 import { adminWorkExecutionRoutes } from "../modules/work-execution/admin-work-execution.routes.js";
+import { customerWorkExecutionRoutes } from "../modules/work-execution/customer-work-execution.routes.js";
 import { technicianWorkExecutionRoutes } from "../modules/work-execution/technician-work-execution.routes.js";
 import { healthRoutes } from "./health.routes.js";
 
@@ -42,4 +43,5 @@ apiV1Routes.use("/admin/assignments", adminAssignmentRoutes);
 apiV1Routes.use("/admin/appointments", adminAppointmentRoutes);
 apiV1Routes.use("/technicians", technicianSchedulingRoutes);
 apiV1Routes.use("/technicians", technicianWorkExecutionRoutes);
+apiV1Routes.use("/customers", customerWorkExecutionRoutes);
 apiV1Routes.use(healthRoutes);

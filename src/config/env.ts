@@ -36,6 +36,30 @@ const environmentSchema = z
     CLOUDINARY_API_SECRET: optionalSecret,
   })
   .superRefine((configuration, context) => {
+    const cloudinaryValues = [
+      configuration.CLOUDINARY_CLOUD_NAME,
+      configuration.CLOUDINARY_API_KEY,
+      configuration.CLOUDINARY_API_SECRET,
+    ];
+    if (
+      cloudinaryValues.some((value) => value !== undefined) &&
+      cloudinaryValues.some((value) => value === undefined)
+    ) {
+      for (const key of [
+        "CLOUDINARY_CLOUD_NAME",
+        "CLOUDINARY_API_KEY",
+        "CLOUDINARY_API_SECRET",
+      ] as const) {
+        if (!configuration[key]) {
+          context.addIssue({
+            code: "custom",
+            path: [key],
+            message: "All Cloudinary settings must be configured together.",
+          });
+        }
+      }
+    }
+
     if (
       configuration.JWT_ACCESS_SECRET &&
       configuration.JWT_REFRESH_SECRET &&

@@ -6,6 +6,9 @@ const pageSchema = z.coerce.number().int().min(1).default(1);
 const pageSizeSchema = z.coerce.number().int().min(1).max(100).default(20);
 
 export const workOrderIdParamsSchema = z.object({ workOrderId: uuidSchema }).strict();
+export const workOrderAttachmentParamsSchema = z
+  .object({ workOrderId: uuidSchema, attachmentId: uuidSchema })
+  .strict();
 
 export const technicianWorkOrderQuerySchema = z
   .object({

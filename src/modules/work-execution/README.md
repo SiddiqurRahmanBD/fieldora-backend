@@ -24,7 +24,40 @@ Service reports are append-only records. A WorkOrder may have multiple reports, 
 
 Reports use only existing fields: `summary` for work performed, `findings` for structured diagnosis/details, `recommendations`, and `materialsUsed`. The schema has no separate technician-notes or completion-summary columns; notes supplied with progress updates are stored in status history.
 
-## Admin monitoring and attachments
+## Attachments
+
+The attachment APIs use Multer memory storage, allow one image per request, cap files at 5 MB, and accept JPEG, PNG, and WEBP only. The server checks the image signature against the declared MIME type. The Cloudinary asset uses the `authenticated` delivery type and a server-generated ID under `fieldora/work-orders/<workOrderId>`; `WorkOrderAttachment.storageKey` stores that Cloudinary public ID. The application does not persist or return Cloudinary's unrestricted `secure_url`.
+
+Set all three settings together when enabling uploads:
+
+```dotenv
+CLOUDINARY_CLOUD_NAME=your-cloud-name
+CLOUDINARY_API_KEY=your-api-key
+CLOUDINARY_API_SECRET=your-api-secret
+```
+
+They are optional at startup. An upload without configuration returns `503 UPLOADS_NOT_CONFIGURED`. Never put real values in `.env.example` or source control.
+
+Technician routes are mounted below `/api/v1/technicians`:
+
+- `POST /me/work-orders/:workOrderId/attachments` — multipart field `file`; requires the technician's accepted assignment and an active matching appointment.
+- `GET /me/work-orders/:workOrderId/attachments` — lists metadata and a five-minute Cloudinary private download URL after the same assignment checks.
+- `DELETE /me/work-orders/:workOrderId/attachments/:attachmentId` — only the uploader can delete, after assignment checks.
+
+Admin routes are mounted below `/api/v1/admin/work-orders`:
+
+- `GET /:workOrderId/attachments` — safe metadata only.
+- `DELETE /:workOrderId/attachments/:attachmentId` — admin deletion.
+
+Customers can call `GET /api/v1/customers/me/work-orders/:workOrderId/attachments` for metadata on their own WorkOrders. Customer image delivery is deferred; the response contains no Cloudinary URL because no customer delivery path is enabled.
+
+Cloudinary authenticated delivery and its `private_download_url` helper support expiring signed download URLs; the implementation requests expiry after five minutes. After a Cloudinary upload, the service rechecks technician authorization and creates the attachment in a serializable Prisma transaction. It checks authorization again in that transaction immediately before creating the upload response URL. Technician listing rechecks authorization immediately before generating each URL. Technician deletion rechecks assignment, appointment, and uploader ownership in a serializable transaction immediately before calling Cloudinary. If upload authorization fails, the database insert is not committed and the service attempts Cloudinary cleanup; a cleanup failure is logged with non-sensitive identifiers while the authorization error is preserved.
+
+PostgreSQL and Cloudinary cannot participate in one atomic transaction. The serializable checks provide the strongest practical database consistency here, but a revocation can still commit after a check/transaction completes and before an external Cloudinary operation starts, and a signed URL already issued remains usable until its five-minute expiry. A Cloudinary failure prevents database deletion. If storage deletion succeeds but database deletion fails, the database error is returned and the inconsistency is logged for repair.
+
+No schema change was required: the existing unique `storageKey` stores the Cloudinary public ID, and the existing file metadata, uploader, and WorkOrder relations are used. No migration draft was created or applied.
+
+## Admin monitoring
 
 ADMIN-only endpoints are mounted under `/api/v1/admin/work-orders`:
 
@@ -33,4 +66,4 @@ ADMIN-only endpoints are mounted under `/api/v1/admin/work-orders`:
 - `GET /:workOrderId/reports`.
 - `GET /:workOrderId/attachments` — safe attachment metadata only.
 
-Responses use explicit selections. Attachment `storageKey` is not returned, and byte sizes are serialized as decimal strings. The repository has no Cloudinary SDK, Multer middleware, upload route, or download authorization flow. No upload behavior is claimed or implemented; existing attachment metadata can only be monitored by ADMIN.
+Responses use explicit selections. Attachment `storageKey` is not returned, and byte sizes are serialized as decimal strings.
