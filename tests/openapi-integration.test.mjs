@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import express from "express";
 import helmet from "helmet";
-import { app } from "../dist/app.js";
+import defaultApp, { app } from "../dist/app.js";
 import { env, isOpenApiDocsEnabled, validateEnvironmentConfiguration } from "../dist/config/env.js";
 import { errorHandler } from "../dist/middleware/error-handler.js";
 import { notFoundHandler } from "../dist/middleware/not-found.js";
@@ -57,6 +57,16 @@ function docsTestApp(enabled) {
   return testApp;
 }
 
+test("default Vercel entrypoint and named local app export share one Express instance", async () => {
+  assert.strictEqual(defaultApp, app);
+
+  await withServer(defaultApp, async (origin) => {
+    const response = await fetch(`${origin}/health`);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).success, true);
+  });
+});
+
 async function withServer(serverApp, callback) {
   const server = createServer(serverApp);
   await new Promise((resolve, reject) => {
@@ -81,8 +91,33 @@ test("documentation exposure defaults and explicit environment values follow pol
     NODE_ENV: "production",
     ...validProductionRateLimitConfiguration,
   });
+  const productionDeploymentWithDevelopmentNodeEnv = validateEnvironmentConfiguration({
+    NODE_ENV: "development",
+    VERCEL_ENV: "production",
+    ...validProductionRateLimitConfiguration,
+  });
+  const previewDeploymentWithTestNodeEnv = validateEnvironmentConfiguration({
+    NODE_ENV: "test",
+    VERCEL_ENV: "preview",
+    ...validProductionRateLimitConfiguration,
+  });
+  const previewDeploymentWithDevelopmentNodeEnv = validateEnvironmentConfiguration({
+    NODE_ENV: "development",
+    VERCEL_ENV: "preview",
+    ...validProductionRateLimitConfiguration,
+  });
+  const vercelDevelopment = validateEnvironmentConfiguration({
+    NODE_ENV: "development",
+    VERCEL_ENV: "development",
+  });
   const productionEnabled = validateEnvironmentConfiguration({
     NODE_ENV: "production",
+    OPENAPI_DOCS_ENABLED: "true",
+    ...validProductionRateLimitConfiguration,
+  });
+  const previewEnabled = validateEnvironmentConfiguration({
+    NODE_ENV: "development",
+    VERCEL_ENV: "preview",
     OPENAPI_DOCS_ENABLED: "true",
     ...validProductionRateLimitConfiguration,
   });
@@ -94,7 +129,12 @@ test("documentation exposure defaults and explicit environment values follow pol
   assert.equal(isOpenApiDocsEnabled(development), true);
   assert.equal(isOpenApiDocsEnabled(testEnvironment), true);
   assert.equal(isOpenApiDocsEnabled(production), false);
+  assert.equal(isOpenApiDocsEnabled(productionDeploymentWithDevelopmentNodeEnv), false);
+  assert.equal(isOpenApiDocsEnabled(previewDeploymentWithTestNodeEnv), false);
+  assert.equal(isOpenApiDocsEnabled(previewDeploymentWithDevelopmentNodeEnv), false);
+  assert.equal(isOpenApiDocsEnabled(vercelDevelopment), true);
   assert.equal(isOpenApiDocsEnabled(productionEnabled), true);
+  assert.equal(isOpenApiDocsEnabled(previewEnabled), true);
   assert.equal(isOpenApiDocsEnabled(explicitlyDisabled), false);
   assert.throws(
     () =>

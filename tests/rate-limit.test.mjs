@@ -366,12 +366,44 @@ test("Vercel proxy mode requires runtime and deployment indicators", () => {
       }),
     /VERCEL=1 and a VERCEL_ENV deployment classification/,
   );
+  assert.throws(
+    () =>
+      validateEnvironmentConfiguration({
+        NODE_ENV: "test",
+        RATE_LIMIT_TRUSTED_PROXY: "vercel",
+        VERCEL: "true",
+        VERCEL_ENV: "production",
+      }),
+    /VERCEL=1 and a VERCEL_ENV deployment classification/,
+  );
+  assert.throws(
+    () =>
+      validateEnvironmentConfiguration({
+        NODE_ENV: "test",
+        RATE_LIMIT_TRUSTED_PROXY: "vercel",
+        VERCEL: "1",
+        VERCEL_ENV: "invalid",
+      }),
+    /Invalid environment configuration: VERCEL_ENV/,
+  );
   assert.equal(
     validateEnvironmentConfiguration({
       NODE_ENV: "test",
       RATE_LIMIT_TRUSTED_PROXY: "vercel",
       VERCEL: "1",
       VERCEL_ENV: "development",
+    }).RATE_LIMIT_TRUSTED_PROXY,
+    "vercel",
+  );
+  assert.equal(
+    validateEnvironmentConfiguration({
+      NODE_ENV: "test",
+      RATE_LIMIT_TRUSTED_PROXY: "vercel",
+      VERCEL: "1",
+      VERCEL_ENV: "preview",
+      UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "test-upstash-token-not-a-credential",
+      RATE_LIMIT_HMAC_SECRET: TEST_HMAC_SECRET,
     }).RATE_LIMIT_TRUSTED_PROXY,
     "vercel",
   );

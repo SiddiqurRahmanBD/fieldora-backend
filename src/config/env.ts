@@ -157,7 +157,7 @@ const environmentSchema = z
 
     if (
       configuration.REFRESH_COOKIE_SAME_SITE === "none" &&
-      configuration.NODE_ENV !== "production"
+      !isProductionLikeDeployment(configuration)
     ) {
       context.addIssue({
         code: "custom",
@@ -235,14 +235,27 @@ export function validateEnvironmentConfiguration(input: NodeJS.ProcessEnv) {
 
 type DocumentationEnvironment = Pick<
   ReturnType<typeof validateEnvironmentConfiguration>,
-  "NODE_ENV" | "OPENAPI_DOCS_ENABLED"
+  "NODE_ENV" | "VERCEL_ENV" | "OPENAPI_DOCS_ENABLED"
 >;
+
+type DeploymentEnvironment = Pick<
+  ReturnType<typeof validateEnvironmentConfiguration>,
+  "NODE_ENV" | "VERCEL_ENV"
+>;
+
+export function isProductionLikeDeployment(configuration: DeploymentEnvironment): boolean {
+  return (
+    configuration.NODE_ENV === "production" ||
+    configuration.VERCEL_ENV === "production" ||
+    configuration.VERCEL_ENV === "preview"
+  );
+}
 
 export function isOpenApiDocsEnabled(configuration: DocumentationEnvironment): boolean {
   if (configuration.OPENAPI_DOCS_ENABLED !== undefined) {
     return configuration.OPENAPI_DOCS_ENABLED === "true";
   }
-  return configuration.NODE_ENV !== "production";
+  return !isProductionLikeDeployment(configuration);
 }
 
 function normalizeHttpOrigin(value: string): string {
@@ -294,10 +307,7 @@ export function requiresSharedRateLimitStore(configuration: {
   VERCEL?: string | undefined;
   VERCEL_ENV?: "production" | "preview" | "development" | undefined;
 }): boolean {
-  if (configuration.NODE_ENV === "production") return true;
-  if (configuration.VERCEL_ENV === "production" || configuration.VERCEL_ENV === "preview") {
-    return true;
-  }
+  if (isProductionLikeDeployment(configuration)) return true;
   // A Vercel runtime with an unknown deployment class fails closed. `vercel dev`
   // explicitly reports `development` and remains usable with local memory.
   return configuration.VERCEL === "1" && configuration.VERCEL_ENV !== "development";

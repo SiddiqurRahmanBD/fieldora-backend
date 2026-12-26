@@ -21,6 +21,7 @@ import { sendSuccess } from "./shared/utils/api-response.js";
 import { httpStatus } from "./shared/utils/http.js";
 
 export const app: ReturnType<typeof express> = express();
+export default app;
 
 app.disable("x-powered-by");
 app.use(requestIdMiddleware);

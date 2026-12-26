@@ -1,11 +1,12 @@
 import type { CookieOptions } from "express";
-import { env } from "../../config/env.js";
+import { env, isProductionLikeDeployment } from "../../config/env.js";
 
 export const refreshCookieName = "fieldora_refresh";
 export const refreshCookiePath = "/api/v1/auth";
 
 export interface RefreshCookieConfiguration {
   NODE_ENV: "development" | "test" | "production";
+  VERCEL_ENV?: "development" | "preview" | "production" | undefined;
   REFRESH_COOKIE_SAME_SITE: "strict" | "lax" | "none";
   JWT_REFRESH_EXPIRES_IN: string;
 }
@@ -15,7 +16,7 @@ export function refreshCookieOptions(
 ): CookieOptions {
   return {
     httpOnly: true,
-    secure: configuration.NODE_ENV === "production",
+    secure: isProductionLikeDeployment(configuration),
     sameSite: configuration.REFRESH_COOKIE_SAME_SITE,
     path: refreshCookiePath,
     maxAge: configuration.JWT_REFRESH_EXPIRES_IN.endsWith("d")

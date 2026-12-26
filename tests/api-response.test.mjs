@@ -1648,15 +1648,35 @@ test("SameSite=None requires production Secure cookie configuration", () => {
   );
 });
 
-test("production refresh cookies are Secure and HttpOnly", () => {
-  const options = refreshCookieOptions({
+test("refresh cookies are Secure for Production and Preview while local behavior is preserved", () => {
+  const scenarios = [
+    { nodeEnv: "production", vercelEnv: "production", secure: true },
+    { nodeEnv: "development", vercelEnv: "production", secure: true },
+    { nodeEnv: "test", vercelEnv: "preview", secure: true },
+    { nodeEnv: "development", vercelEnv: "preview", secure: true },
+    { nodeEnv: "development", vercelEnv: "development", secure: false },
+    { nodeEnv: "test", vercelEnv: undefined, secure: false },
+  ];
+
+  for (const scenario of scenarios) {
+    const options = refreshCookieOptions({
+      NODE_ENV: scenario.nodeEnv,
+      ...(scenario.vercelEnv ? { VERCEL_ENV: scenario.vercelEnv } : {}),
+      REFRESH_COOKIE_SAME_SITE: "lax",
+      JWT_REFRESH_EXPIRES_IN: "30d",
+    });
+    assert.equal(options.secure, scenario.secure, JSON.stringify(scenario));
+    assert.equal(options.httpOnly, true);
+  }
+
+  const strictProductionOptions = refreshCookieOptions({
     NODE_ENV: "production",
+    VERCEL_ENV: "production",
     REFRESH_COOKIE_SAME_SITE: "none",
     JWT_REFRESH_EXPIRES_IN: "30d",
   });
-  assert.equal(options.secure, true);
-  assert.equal(options.httpOnly, true);
-  assert.equal(options.sameSite, "none");
+  assert.equal(strictProductionOptions.secure, true);
+  assert.equal(strictProductionOptions.sameSite, "none");
 });
 
 test("refresh token rotation revokes the old digest and rejects reuse", async () => {
