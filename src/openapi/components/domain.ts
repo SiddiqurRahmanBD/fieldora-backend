@@ -642,6 +642,18 @@ export const invoiceSchema = z
   })
   .strict();
 
+export const reviewSchema = z
+  .object({
+    id: z.string().uuid(),
+    workOrderId: z.string().uuid(),
+    rating: z.number().int().min(1).max(5),
+    comment: z.string().nullable(),
+    isPublished: z.boolean(),
+    createdAt: dateTimeSchema,
+    updatedAt: dateTimeSchema,
+  })
+  .strict();
+
 export const paymentSchema = z
   .object({
     id: z.string().uuid(),

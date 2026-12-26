@@ -130,7 +130,7 @@ test("enabled documentation serves Swagger UI and the complete OpenAPI JSON docu
     const document = await response.json();
     assert.equal(document.openapi, "3.1.0");
     assert.equal(document.info.title, "Fieldora API");
-    assert.equal(getOperations(document), 84);
+    assert.equal(getOperations(document), 90);
     const operations = Object.values(document.paths).flatMap((pathItem) =>
       Object.values(pathItem).filter(
         (operation) => operation && typeof operation === "object" && operation.operationId,

@@ -77,13 +77,21 @@ const step176Operations = [
   "GET /api/v1/customers/me/payments/{paymentId}",
   "POST /api/v1/payments/stripe/webhook",
 ];
+const reviewOperations = [
+  "POST /api/v1/customers/me/work-orders/{workOrderId}/reviews",
+  "GET /api/v1/customers/me/reviews",
+  "GET /api/v1/customers/me/reviews/{reviewId}",
+  "GET /api/v1/admin/reviews",
+  "GET /api/v1/admin/reviews/{reviewId}",
+  "PATCH /api/v1/admin/reviews/{reviewId}/publication",
+];
 
 test("OpenAPI foundation has the expected document metadata", () => {
   assert.equal(openApiDocument.openapi, "3.1.0");
   assert.equal(openApiDocument.info.title, "Fieldora API");
   assert.equal(openApiDocument.info.version, "1.0.0");
   assert.equal(openApiDocument.servers[0].url, "http://localhost:3000");
-  assert.equal(Object.keys(openApiDocument.paths).length, 71);
+  assert.equal(Object.keys(openApiDocument.paths).length, 77);
 });
 
 test("OpenAPI foundation registers security schemes", () => {
@@ -201,6 +209,9 @@ test("supported reusable response components are registered with matching envelo
     "PaymentListSuccess",
     "PaymentSuccess",
     "StripeWebhookSuccess",
+    "ReviewCreated",
+    "ReviewSuccess",
+    "ReviewListSuccess",
     "AdminServiceRequestListSuccess",
     "AdminServiceRequestSuccess",
     "AdminTechnicianDetailSuccess",
@@ -327,7 +338,8 @@ test("all registered authentication, user, and catalog operations remain documen
         !key.includes("/admin/appointments/") &&
         !key.includes("/invoices") &&
         !key.includes("/payments/") &&
-        !key.includes("/admin/payments"),
+        !key.includes("/admin/payments") &&
+        !key.includes("/reviews"),
     )
     .sort();
   assert.equal(actualOperations.length, 31);
@@ -361,7 +373,12 @@ test("all service request and scheduling operations for Step 17.4 are documented
   ];
   const actualOperations = getOperations()
     .map(operationKey)
-    .filter((key) => !step175Operations.includes(key) && !step176Operations.includes(key))
+    .filter(
+      (key) =>
+        !step175Operations.includes(key) &&
+        !step176Operations.includes(key) &&
+        !reviewOperations.includes(key),
+    )
     .sort();
   assert.equal(actualOperations.length, 53);
   assert.deepEqual(
@@ -408,7 +425,7 @@ test("all service request and scheduling operations for Step 17.4 are documented
 test("all Step 17.5 work execution and attachment routes are documented exactly", () => {
   const actual = getOperations()
     .map(operationKey)
-    .filter((key) => !step176Operations.includes(key))
+    .filter((key) => !step176Operations.includes(key) && !reviewOperations.includes(key))
     .sort();
   assert.equal(actual.length, 70);
   assert.deepEqual(
@@ -417,12 +434,16 @@ test("all Step 17.5 work execution and attachment routes are documented exactly"
   );
 });
 
-test("all Step 17.6 invoice, payment, and webhook routes are documented exactly", () => {
+test("Step 18 review routes are documented with the existing API operations", () => {
   const actual = getOperations().map(operationKey).sort();
-  assert.equal(actual.length, 84);
+  assert.equal(actual.length, 90);
   assert.deepEqual(
     actual.filter((key) => step176Operations.includes(key)),
     [...step176Operations].sort(),
+  );
+  assert.deepEqual(
+    actual.filter((key) => reviewOperations.includes(key)),
+    [...reviewOperations].sort(),
   );
 });
 
@@ -445,6 +466,14 @@ test("security requirements and role metadata match route middleware", () => {
   assert.deepEqual(byId.linkGoogleAccount["x-required-roles"], ["CUSTOMER", "TECHNICIAN", "ADMIN"]);
   assert.deepEqual(byId.refreshSession.security, [{ RefreshCookie: [] }]);
   assert.deepEqual(byId.logout.security, [{ RefreshCookie: [] }, {}]);
+  for (const id of ["createMyWorkOrderReview", "listMyReviews", "getMyReview"]) {
+    assert.deepEqual(byId[id].security, [{ BearerAccessToken: [] }]);
+    assert.deepEqual(byId[id]["x-required-roles"], ["CUSTOMER"]);
+  }
+  for (const id of ["adminListReviews", "adminGetReview", "adminSetReviewPublication"]) {
+    assert.deepEqual(byId[id].security, [{ BearerAccessToken: [] }]);
+    assert.deepEqual(byId[id]["x-required-roles"], ["ADMIN"]);
+  }
 
   const allRoles = ["CUSTOMER", "TECHNICIAN", "ADMIN"];
   for (const id of ["getCurrentUser", "updateCurrentUser", "changePassword"]) {

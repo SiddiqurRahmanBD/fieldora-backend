@@ -8,6 +8,12 @@ import {
   updateDraftInvoiceSchema,
 } from "../modules/invoices/invoice.schemas.js";
 import {
+  createReviewSchema,
+  moderateReviewSchema,
+  reviewIdParamsSchema,
+  workOrderReviewParamsSchema,
+} from "../modules/reviews/review.schemas.js";
+import {
   cancelWorkOrderSchema,
   createAssignmentSchema,
 } from "../modules/scheduling/scheduling.schemas.js";
@@ -75,6 +81,7 @@ import {
   publicCategorySchema,
   publicServiceSchema,
   registeredCustomerSchema,
+  reviewSchema,
   safeUserSchema,
   serviceRequestWorkOrderSummarySchema,
   stripeWebhookResultSchema,
@@ -100,6 +107,7 @@ import "./paths/work-execution.js";
 import "./paths/attachments.js";
 import "./paths/invoices.js";
 import "./paths/payments.js";
+import "./paths/reviews.js";
 
 openApiRegistry.register("LoginRequest", loginSchema);
 openApiRegistry.register("CustomerRegistrationRequest", registerCustomerSchema.innerType());
@@ -136,6 +144,55 @@ openApiRegistry.register("ServiceReportRequest", serviceReportSchema);
 openApiRegistry.register("GenerateInvoiceRequest", generateInvoiceSchema);
 // The runtime refinement enforces at least one field; innerType preserves the client-visible object.
 openApiRegistry.register("UpdateDraftInvoiceRequest", updateDraftInvoiceSchema.innerType());
+openApiRegistry.register("CreateReviewRequest", createReviewSchema);
+openApiRegistry.register("ModerateReviewRequest", moderateReviewSchema);
+openApiRegistry.register("ReviewIdParams", reviewIdParamsSchema);
+openApiRegistry.register("WorkOrderReviewParams", workOrderReviewParamsSchema);
+// Query values arrive as strings; document those wire values rather than coerced outputs.
+openApiRegistry.register(
+  "CustomerReviewListQuery",
+  z
+    .object({
+      page: z
+        .string()
+        .regex(/^[1-9][0-9]*$/)
+        .optional(),
+      pageSize: z
+        .string()
+        .regex(/^(?:[1-9]|[1-9][0-9]|100)$/)
+        .optional(),
+      rating: z
+        .string()
+        .regex(/^[1-5]$/)
+        .optional(),
+      sortBy: z.enum(["createdAt", "rating"]).optional(),
+      sortOrder: z.enum(["asc", "desc"]).optional(),
+    })
+    .strict(),
+);
+openApiRegistry.register(
+  "AdminReviewListQuery",
+  z
+    .object({
+      page: z
+        .string()
+        .regex(/^[1-9][0-9]*$/)
+        .optional(),
+      pageSize: z
+        .string()
+        .regex(/^(?:[1-9]|[1-9][0-9]|100)$/)
+        .optional(),
+      rating: z
+        .string()
+        .regex(/^[1-5]$/)
+        .optional(),
+      isPublished: z.enum(["true", "false"]).optional(),
+      workOrderId: z.string().uuid().optional(),
+      sortBy: z.enum(["createdAt", "rating"]).optional(),
+      sortOrder: z.enum(["asc", "desc"]).optional(),
+    })
+    .strict(),
+);
 openApiRegistry.registerComponent("schemas", "WorkOrderAttachmentUploadRequest", {
   type: "object",
   required: ["file"],
@@ -217,6 +274,7 @@ openApiRegistry.register("WorkStartedResult", workStartedResultSchema);
 openApiRegistry.register("WorkProgressResult", workProgressResultSchema);
 openApiRegistry.register("WorkCompletedResult", workCompletedResultSchema);
 openApiRegistry.register("Invoice", invoiceSchema);
+openApiRegistry.register("Review", reviewSchema);
 openApiRegistry.register("InvoiceLine", invoiceLineSchema);
 openApiRegistry.register("Payment", paymentSchema);
 openApiRegistry.register("CheckoutSessionResult", checkoutSessionResultSchema);
@@ -445,6 +503,9 @@ successResponse(
   stripeWebhookResultSchema,
   "Stripe webhook event acknowledged.",
 );
+successResponse("ReviewCreated", reviewSchema, "Customer review created and awaiting moderation.");
+successResponse("ReviewSuccess", reviewSchema, "Review returned or moderated.");
+successResponse("ReviewListSuccess", paginatedItemsSchema(reviewSchema), "Reviews returned.");
 
 for (const [name, scheme] of Object.entries(securitySchemes)) {
   openApiRegistry.registerComponent("securitySchemes", name, scheme);
@@ -536,6 +597,7 @@ export const openApiDocument: ReturnType<OpenApiGeneratorV31["generateDocument"]
       { name: "Work Execution", description: "Technician work orders, reports, and attachments." },
       { name: "Invoices", description: "Invoice management and customer invoice access." },
       { name: "Payments", description: "Stripe checkout, payment records, and webhooks." },
+      { name: "Reviews", description: "Customer work-order reviews and admin moderation." },
       { name: "Health", description: "Application health and readiness." },
     ],
   });
