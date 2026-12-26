@@ -19,6 +19,8 @@
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "7.3.4",
     "@prisma/client": "6.19.0",
+    "@upstash/ratelimit": "^2.2.4",
+    "@upstash/redis": "^1.41.1",
     "argon2": "0.44.0",
     "cloudinary": "^2.12.1",
     "cookie-parser": "1.4.7",

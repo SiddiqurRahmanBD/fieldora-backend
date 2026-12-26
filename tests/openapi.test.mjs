@@ -176,6 +176,7 @@ test("supported reusable response components are registered with matching envelo
     "Forbidden",
     "NotFound",
     "Conflict",
+    "TooManyRequests",
     "PayloadTooLarge",
     "InternalServerError",
     "BadGateway",
@@ -258,9 +259,15 @@ test("supported reusable response components are registered with matching envelo
       `${name} should use the actual error envelope`,
     );
   }
+  assert.equal(responses.TooManyRequests.headers["Retry-After"].schema.type, "string");
+  assert.match(JSON.stringify(responses.TooManyRequests), /RATE_LIMIT_EXCEEDED/);
+  assert.equal(
+    responses.ServiceUnavailable.content["application/json"].schema.$ref,
+    "#/components/schemas/ApiErrorEnvelope",
+  );
+  assert.match(JSON.stringify(responses.ServiceUnavailable), /RATE_LIMIT_UNAVAILABLE/);
   assert.match(responses.PayloadTooLarge.description, /5 MB/);
   assert.equal(responses.UnprocessableEntity, undefined);
-  assert.equal(responses.TooManyRequests, undefined);
 });
 
 test("reusable parameters describe UUIDs, pagination, refresh cookies, and Stripe signatures", () => {

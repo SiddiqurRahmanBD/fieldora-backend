@@ -2,6 +2,14 @@ import "dotenv/config";
 import { z } from "zod";
 
 const optionalSecret = z.string().min(1).optional();
+const rateLimitHmacSecret = z
+  .string()
+  .refine((value) => {
+    if (!/^[A-Za-z0-9_-]+$/.test(value)) return false;
+    const decoded = Buffer.from(value, "base64url");
+    return decoded.length >= 32 && decoded.toString("base64url") === value;
+  }, "must be canonical Base64URL encoding of at least 32 decoded bytes")
+  .optional();
 const httpUrl = z
   .string()
   .url()
@@ -10,6 +18,8 @@ const httpUrl = z
 const environmentSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    VERCEL: z.string().optional(),
+    VERCEL_ENV: z.enum(["production", "preview", "development"]).optional(),
     OPENAPI_DOCS_ENABLED: z.enum(["true", "false"]).optional(),
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
     DATABASE_URL: z.string().min(1).optional(),
@@ -35,8 +45,80 @@ const environmentSchema = z
     CLOUDINARY_CLOUD_NAME: optionalSecret,
     CLOUDINARY_API_KEY: optionalSecret,
     CLOUDINARY_API_SECRET: optionalSecret,
+    UPSTASH_REDIS_REST_URL: httpUrl.optional(),
+    UPSTASH_REDIS_REST_TOKEN: optionalSecret,
+    RATE_LIMIT_TRUSTED_PROXY: z.enum(["direct", "vercel"]).default("direct"),
+    RATE_LIMIT_HMAC_SECRET: rateLimitHmacSecret,
   })
   .superRefine((configuration, context) => {
+    const sharedRateLimitStoreRequired = requiresSharedRateLimitStore(configuration);
+    const upstashValues = [
+      configuration.UPSTASH_REDIS_REST_URL,
+      configuration.UPSTASH_REDIS_REST_TOKEN,
+    ];
+    if (sharedRateLimitStoreRequired || upstashValues.some((value) => value !== undefined)) {
+      for (const key of ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"] as const) {
+        if (!configuration[key]) {
+          context.addIssue({
+            code: "custom",
+            path: [key],
+            message: "Both Upstash Redis settings are required for production rate limiting.",
+          });
+        }
+      }
+    }
+
+    if (
+      sharedRateLimitStoreRequired &&
+      configuration.UPSTASH_REDIS_REST_URL &&
+      new URL(configuration.UPSTASH_REDIS_REST_URL).protocol !== "https:"
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["UPSTASH_REDIS_REST_URL"],
+        message: "Production rate limiting requires an HTTPS Upstash URL.",
+      });
+    }
+
+    if (sharedRateLimitStoreRequired && !configuration.RATE_LIMIT_HMAC_SECRET) {
+      context.addIssue({
+        code: "custom",
+        path: ["RATE_LIMIT_HMAC_SECRET"],
+        message: "A dedicated rate-limit HMAC secret is required in production.",
+      });
+    }
+
+    if (
+      configuration.RATE_LIMIT_HMAC_SECRET &&
+      [
+        configuration.DATABASE_URL,
+        configuration.JWT_ACCESS_SECRET,
+        configuration.JWT_REFRESH_SECRET,
+        configuration.UPSTASH_REDIS_REST_TOKEN,
+        configuration.STRIPE_SECRET_KEY,
+        configuration.STRIPE_WEBHOOK_SECRET,
+        configuration.CLOUDINARY_API_KEY,
+        configuration.CLOUDINARY_API_SECRET,
+        configuration.GOOGLE_CLIENT_ID,
+      ].includes(configuration.RATE_LIMIT_HMAC_SECRET)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["RATE_LIMIT_HMAC_SECRET"],
+        message: "The rate-limit HMAC secret must be separate from integration credentials.",
+      });
+    }
+
+    if (
+      configuration.RATE_LIMIT_TRUSTED_PROXY === "vercel" &&
+      (configuration.VERCEL !== "1" || configuration.VERCEL_ENV === undefined)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["RATE_LIMIT_TRUSTED_PROXY"],
+        message: "Vercel proxy mode requires VERCEL=1 and a VERCEL_ENV deployment classification.",
+      });
+    }
     const cloudinaryValues = [
       configuration.CLOUDINARY_CLOUD_NAME,
       configuration.CLOUDINARY_API_KEY,
@@ -206,5 +288,19 @@ export const env = Object.freeze({
   OPENAPI_DOCS_ENABLED: openApiDocsEnabled,
   CLIENT_ORIGINS: clientOrigins,
 });
+
+export function requiresSharedRateLimitStore(configuration: {
+  NODE_ENV: "development" | "test" | "production";
+  VERCEL?: string | undefined;
+  VERCEL_ENV?: "production" | "preview" | "development" | undefined;
+}): boolean {
+  if (configuration.NODE_ENV === "production") return true;
+  if (configuration.VERCEL_ENV === "production" || configuration.VERCEL_ENV === "preview") {
+    return true;
+  }
+  // A Vercel runtime with an unknown deployment class fails closed. `vercel dev`
+  // explicitly reports `development` and remains usable with local memory.
+  return configuration.VERCEL === "1" && configuration.VERCEL_ENV !== "development";
+}
 
 export { normalizeHttpOrigin };

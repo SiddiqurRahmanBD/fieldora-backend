@@ -6,6 +6,12 @@ import { env, normalizeHttpOrigin } from "./config/env.js";
 import { logger } from "./lib/logger.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { notFoundHandler } from "./middleware/not-found.js";
+import {
+  clientIpKey,
+  createRateLimitMiddleware,
+  rateLimitPolicies,
+  rateLimitStore,
+} from "./middleware/rate-limit.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { stripeWebhookRoutes } from "./modules/payments/stripe-webhook.routes.js";
 import { apiV1Routes } from "./routes/index.js";
@@ -63,6 +69,18 @@ app.use(
   }),
 );
 app.use("/api/v1/payments/stripe/webhook", stripeWebhookRoutes);
+const generalApiRateLimit = createRateLimitMiddleware(
+  rateLimitStore,
+  rateLimitPolicies.general,
+  clientIpKey,
+);
+app.use("/api/v1", (request, response, next) => {
+  if (request.path === "/health" || request.path === "/ready") {
+    next();
+    return;
+  }
+  generalApiRateLimit(request, response, next);
+});
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 

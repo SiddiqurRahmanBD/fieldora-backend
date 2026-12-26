@@ -546,6 +546,34 @@ const reusableResponses = {
     description: "The request conflicts with the current resource state.",
     content: envelopeError,
   },
+  TooManyRequests: {
+    description: "The request rate limit was exceeded. Retry after the indicated delay.",
+    headers: {
+      "Retry-After": {
+        description: "Seconds to wait before retrying the request.",
+        schema: { type: "string" },
+      },
+    },
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/ApiErrorEnvelope" },
+        examples: {
+          rateLimitExceeded: {
+            value: {
+              success: false,
+              message: "Too many requests. Please try again later.",
+              errors: [
+                {
+                  code: "RATE_LIMIT_EXCEEDED",
+                  message: "Too many requests. Please try again later.",
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  },
   PayloadTooLarge: {
     description: "The uploaded file exceeds the 5 MB limit.",
     content: envelopeError,
@@ -559,8 +587,26 @@ const reusableResponses = {
     content: envelopeError,
   },
   ServiceUnavailable: {
-    description: "A required service or provider is not configured or available.",
-    content: envelopeError,
+    description: "A required service or provider, including rate limiting, is unavailable.",
+    content: {
+      "application/json": {
+        schema: { $ref: "#/components/schemas/ApiErrorEnvelope" },
+        examples: {
+          rateLimitUnavailable: {
+            value: {
+              success: false,
+              message: "Service is temporarily unavailable.",
+              errors: [
+                {
+                  code: "RATE_LIMIT_UNAVAILABLE",
+                  message: "Service is temporarily unavailable.",
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
   },
 } as const;
 

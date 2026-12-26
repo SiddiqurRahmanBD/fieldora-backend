@@ -1640,6 +1640,9 @@ test("SameSite=None requires production Secure cookie configuration", () => {
     validateEnvironmentConfiguration({
       NODE_ENV: "production",
       REFRESH_COOKIE_SAME_SITE: "none",
+      UPSTASH_REDIS_REST_URL: "https://test-redis.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "test-token",
+      RATE_LIMIT_HMAC_SECRET: Buffer.alloc(32, 8).toString("base64url"),
     }).REFRESH_COOKIE_SAME_SITE,
     "none",
   );

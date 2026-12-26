@@ -7,6 +7,7 @@ const errorComponents: Record<number, string> = {
   404: "NotFound",
   409: "Conflict",
   413: "PayloadTooLarge",
+  429: "TooManyRequests",
   500: "InternalServerError",
   502: "BadGateway",
   503: "ServiceUnavailable",
@@ -31,6 +32,8 @@ export function operationResponses(
 ): RouteConfig["responses"] {
   const responses: RouteConfig["responses"] = {
     [statusCode]: responseRef(successName),
+    429: responseRef("TooManyRequests"),
+    503: responseRef("ServiceUnavailable"),
   };
   for (const code of errorCodes) {
     const component = errorComponents[code];

@@ -9,6 +9,12 @@ import { errorHandler } from "../dist/middleware/error-handler.js";
 import { notFoundHandler } from "../dist/middleware/not-found.js";
 import { createOpenApiRoutes } from "../dist/routes/openapi.routes.js";
 
+const validProductionRateLimitConfiguration = {
+  UPSTASH_REDIS_REST_URL: "https://example.upstash.io",
+  UPSTASH_REDIS_REST_TOKEN: "openapi-test-redis-token",
+  RATE_LIMIT_HMAC_SECRET: Buffer.alloc(32, 9).toString("base64url"),
+};
+
 function getOperations(document) {
   return Object.values(document.paths).reduce((total, pathItem) => {
     return (
@@ -71,10 +77,14 @@ async function withServer(serverApp, callback) {
 test("documentation exposure defaults and explicit environment values follow policy", () => {
   const development = validateEnvironmentConfiguration({ NODE_ENV: "development" });
   const testEnvironment = validateEnvironmentConfiguration({ NODE_ENV: "test" });
-  const production = validateEnvironmentConfiguration({ NODE_ENV: "production" });
+  const production = validateEnvironmentConfiguration({
+    NODE_ENV: "production",
+    ...validProductionRateLimitConfiguration,
+  });
   const productionEnabled = validateEnvironmentConfiguration({
     NODE_ENV: "production",
     OPENAPI_DOCS_ENABLED: "true",
+    ...validProductionRateLimitConfiguration,
   });
   const explicitlyDisabled = validateEnvironmentConfiguration({
     NODE_ENV: "development",
@@ -91,6 +101,7 @@ test("documentation exposure defaults and explicit environment values follow pol
       validateEnvironmentConfiguration({
         NODE_ENV: "production",
         OPENAPI_DOCS_ENABLED: "yes",
+        ...validProductionRateLimitConfiguration,
       }),
     /Invalid environment configuration: OPENAPI_DOCS_ENABLED/,
   );

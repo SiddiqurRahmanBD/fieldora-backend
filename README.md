@@ -14,6 +14,28 @@ Documentation is enabled by default outside production and disabled by default i
 
 OpenAPI describes the current public request and response contracts; it does not enforce authentication, roles, or business rules. The 90-operation count excludes the root and API-versioned health endpoints. Swagger UI Try It Out is disabled, and browser-level verification of the raw-body Stripe signature contract remains the responsibility of the API middleware.
 
+## Rate limiting
+
+The API applies request limits to reduce credential guessing, automated account abuse, and excess load. A shared Upstash Redis store keeps limits consistent across Vercel serverless instances. The initial policies are:
+
+| Endpoint | Limit | Window | Key |
+| --- | ---: | --- | --- |
+| Login | 10 | 15 minutes | Client IP |
+| Registration | 5 | 1 hour | Client IP |
+| Google login | 10 | 15 minutes | Client IP |
+| Refresh token | 30 | 15 minutes | Client IP |
+| Password change | 5 | 15 minutes | Verified user ID + client IP |
+| Google account linking | 5 | 15 minutes | Verified user ID + client IP |
+| General API | 300 | 15 minutes | Client IP |
+
+Create an Upstash Redis database and copy its HTTPS REST URL and REST token from the database's **REST API** section. Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` together in Vercel's project **Settings → Environment Variables** for Production and Preview. Vercel production and preview require Redis and the HMAC secret even if `NODE_ENV` is missing or incorrectly set. An unknown Vercel deployment class also fails closed. `NODE_ENV=production` independently requires these settings outside Vercel. Production and preview reject a non-HTTPS URL. Redeploy after changing environment variables. Hosted production and preview never fall back to process-local memory. If Redis is unavailable, rate-limited API calls return a generic `503`.
+
+Set a separate `RATE_LIMIT_HMAC_SECRET` in Vercel. Generate at least 32 cryptographically random bytes and encode them as unpadded Base64URL (for example, `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`). Startup validates the Base64URL encoding and decoded byte length; use the same value for every production instance. It must not be reused from JWT, Redis, Stripe, Google, or Cloudinary credentials. IP and user/IP inputs are HMAC-SHA256-derived before being sent to Redis; changing this secret resets the effective rate-limit buckets.
+
+Local development, `vercel dev` (`VERCEL_ENV=development`), and automated tests use an in-memory store when Upstash settings are absent. The store is process-local and is not suitable for hosted production or preview. Stripe webhook requests, `/health`, `/api/v1/health`, `/api/v1/ready`, and OpenAPI documentation are outside the ordinary API limit.
+
+Forwarded-IP trust is controlled explicitly by `RATE_LIMIT_TRUSTED_PROXY`. Leave it as `direct` to ignore forwarding headers and use the socket address (the local default). Set it to `vercel` only when every request actually passes through Vercel's trusted edge; startup requires `VERCEL=1` and a recognized `VERCEL_ENV`. In that mode, the resolver reads only the first valid IP in `x-forwarded-for`. Vercel documents that it overwrites this header at its edge to prevent IP spoofing. These environment indicators and settings are operator-controlled deployment assumptions, not cryptographic proof of request provenance. If the trusted Vercel header is missing or malformed, the request receives a generic `503` and is not placed in a shared unknown-IP bucket; this avoids letting one malformed request exhaust a bucket shared by other callers.
+
 ## Cloudinary work-order attachments
 
 Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` together to enable uploads. The settings are optional for application startup; upload requests return a standard `503` error if they are absent. See [work execution documentation](src/modules/work-execution/README.md) for endpoints, role rules, file policy, and private delivery details.

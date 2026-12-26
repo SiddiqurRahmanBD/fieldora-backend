@@ -1,6 +1,13 @@
-import { Router } from "express";
+import { type RequestHandler, Router } from "express";
 import { authenticate } from "../../middleware/authenticate.js";
 import { authorizeRoles } from "../../middleware/authorize.js";
+import {
+  createRateLimitMiddleware,
+  type RateLimitStore,
+  rateLimitPolicies,
+  rateLimitStore,
+  userAndIpKey,
+} from "../../middleware/rate-limit.js";
 import { validate } from "../../middleware/validate.js";
 import {
   createChangePasswordController,
@@ -18,44 +25,58 @@ import {
   userProfileUpdateSchema,
 } from "./user.schemas.js";
 
-export const userRoutes: ReturnType<typeof Router> = Router();
+export function createUserRoutes(
+  dependencies: { store?: RateLimitStore; authenticateMiddleware?: RequestHandler } = {},
+): ReturnType<typeof Router> {
+  const routes: ReturnType<typeof Router> = Router();
+  const store = dependencies.store ?? rateLimitStore;
+  const authenticated = dependencies.authenticateMiddleware ?? authenticate;
+  const meValidation = validate({ body: userProfileUpdateSchema });
+  const customerValidation = validate({ body: customerProfileUpdateSchema });
+  const technicianValidation = validate({ body: technicianProfileUpdateSchema });
+  const passwordValidation = validate({ body: changePasswordSchema });
+  const passwordChangeRateLimit = createRateLimitMiddleware(
+    store,
+    rateLimitPolicies.passwordChange,
+    userAndIpKey,
+  );
 
-const meValidation = validate({ body: userProfileUpdateSchema });
-const customerValidation = validate({ body: customerProfileUpdateSchema });
-const technicianValidation = validate({ body: technicianProfileUpdateSchema });
-const passwordValidation = validate({ body: changePasswordSchema });
+  routes.get("/me", authenticated, createGetMeController());
+  routes.patch("/me", authenticated, meValidation, createUpdateMeController(meValidation));
+  routes.get(
+    "/me/customer-profile",
+    authenticated,
+    authorizeRoles("CUSTOMER"),
+    createGetCustomerProfileController(),
+  );
+  routes.patch(
+    "/me/customer-profile",
+    authenticated,
+    authorizeRoles("CUSTOMER"),
+    customerValidation,
+    createUpdateCustomerProfileController(customerValidation),
+  );
+  routes.get(
+    "/me/technician-profile",
+    authenticated,
+    authorizeRoles("TECHNICIAN"),
+    createGetTechnicianProfileController(),
+  );
+  routes.patch(
+    "/me/technician-profile",
+    authenticated,
+    authorizeRoles("TECHNICIAN"),
+    technicianValidation,
+    createUpdateTechnicianProfileController(technicianValidation),
+  );
+  routes.post(
+    "/change-password",
+    authenticated,
+    passwordChangeRateLimit,
+    passwordValidation,
+    createChangePasswordController(passwordValidation),
+  );
+  return routes;
+}
 
-userRoutes.get("/me", authenticate, createGetMeController());
-userRoutes.patch("/me", authenticate, meValidation, createUpdateMeController(meValidation));
-userRoutes.get(
-  "/me/customer-profile",
-  authenticate,
-  authorizeRoles("CUSTOMER"),
-  createGetCustomerProfileController(),
-);
-userRoutes.patch(
-  "/me/customer-profile",
-  authenticate,
-  authorizeRoles("CUSTOMER"),
-  customerValidation,
-  createUpdateCustomerProfileController(customerValidation),
-);
-userRoutes.get(
-  "/me/technician-profile",
-  authenticate,
-  authorizeRoles("TECHNICIAN"),
-  createGetTechnicianProfileController(),
-);
-userRoutes.patch(
-  "/me/technician-profile",
-  authenticate,
-  authorizeRoles("TECHNICIAN"),
-  technicianValidation,
-  createUpdateTechnicianProfileController(technicianValidation),
-);
-userRoutes.post(
-  "/change-password",
-  authenticate,
-  passwordValidation,
-  createChangePasswordController(passwordValidation),
-);
+export const userRoutes: ReturnType<typeof Router> = createUserRoutes();

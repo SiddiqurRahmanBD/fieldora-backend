@@ -1,5 +1,13 @@
-import { Router } from "express";
+import { type RequestHandler, Router } from "express";
 import { authenticate } from "../../middleware/authenticate.js";
+import {
+  clientIpKey,
+  createRateLimitMiddleware,
+  type RateLimitStore,
+  rateLimitPolicies,
+  rateLimitStore,
+  userAndIpKey,
+} from "../../middleware/rate-limit.js";
 import { validate } from "../../middleware/validate.js";
 import {
   createGoogleLinkController,
@@ -13,30 +21,57 @@ import { googleLinkSchema, googleLoginSchema } from "./google.schema.js";
 import { loginSchema } from "./login.schema.js";
 import { registerCustomerSchema } from "./registration.schema.js";
 
-export const authRoutes: ReturnType<typeof Router> = Router();
+export function createAuthRoutes(
+  dependencies: { store?: RateLimitStore; authenticateMiddleware?: RequestHandler } = {},
+): ReturnType<typeof Router> {
+  const routes: ReturnType<typeof Router> = Router();
+  const store = dependencies.store ?? rateLimitStore;
+  const authenticated = dependencies.authenticateMiddleware ?? authenticate;
+  const registrationValidation = validate({ body: registerCustomerSchema });
+  const loginValidation = validate({ body: loginSchema });
+  const googleLoginValidation = validate({ body: googleLoginSchema });
+  const googleLinkValidation = validate({ body: googleLinkSchema });
+  const loginRateLimit = createRateLimitMiddleware(store, rateLimitPolicies.login, clientIpKey);
+  const registrationRateLimit = createRateLimitMiddleware(
+    store,
+    rateLimitPolicies.registration,
+    clientIpKey,
+  );
+  const googleLoginRateLimit = createRateLimitMiddleware(
+    store,
+    rateLimitPolicies.googleLogin,
+    clientIpKey,
+  );
+  const refreshRateLimit = createRateLimitMiddleware(store, rateLimitPolicies.refresh, clientIpKey);
+  const googleLinkRateLimit = createRateLimitMiddleware(
+    store,
+    rateLimitPolicies.googleLink,
+    userAndIpKey,
+  );
 
-const registrationValidation = validate({ body: registerCustomerSchema });
-const loginValidation = validate({ body: loginSchema });
-const googleLoginValidation = validate({ body: googleLoginSchema });
-const googleLinkValidation = validate({ body: googleLinkSchema });
+  routes.post("/login", loginRateLimit, loginValidation, createLoginController(loginValidation));
+  routes.post(
+    "/google",
+    googleLoginRateLimit,
+    googleLoginValidation,
+    createGoogleLoginController(googleLoginValidation),
+  );
+  routes.post(
+    "/google/link",
+    authenticated,
+    googleLinkRateLimit,
+    googleLinkValidation,
+    createGoogleLinkController(googleLinkValidation),
+  );
+  routes.post("/refresh", refreshRateLimit, createRefreshController());
+  routes.post("/logout", createLogoutController());
+  routes.post(
+    "/register",
+    registrationRateLimit,
+    registrationValidation,
+    createRegisterCustomerController(registrationValidation),
+  );
+  return routes;
+}
 
-authRoutes.post("/login", loginValidation, createLoginController(loginValidation));
-authRoutes.post(
-  "/google",
-  googleLoginValidation,
-  createGoogleLoginController(googleLoginValidation),
-);
-authRoutes.post(
-  "/google/link",
-  authenticate,
-  googleLinkValidation,
-  createGoogleLinkController(googleLinkValidation),
-);
-authRoutes.post("/refresh", createRefreshController());
-authRoutes.post("/logout", createLogoutController());
-
-authRoutes.post(
-  "/register",
-  registrationValidation,
-  createRegisterCustomerController(registrationValidation),
-);
+export const authRoutes: ReturnType<typeof Router> = createAuthRoutes();
