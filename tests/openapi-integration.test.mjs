@@ -183,7 +183,18 @@ test("enabled documentation serves Swagger UI and the complete OpenAPI JSON docu
     const document = await response.json();
     assert.equal(document.openapi, "3.1.0");
     assert.equal(document.info.title, "Fieldora API");
-    assert.equal(getOperations(document), 90);
+    assert.equal(getOperations(document), 91);
+    const technicianCreation = document.paths["/api/v1/admin/users/technicians"].post;
+    assert.equal(technicianCreation.operationId, "adminCreateTechnician");
+    assert.equal(
+      technicianCreation.requestBody.content["application/json"].schema.$ref,
+      "#/components/schemas/CreateTechnicianRequest",
+    );
+    assert.equal(
+      technicianCreation.responses["201"].$ref,
+      "#/components/responses/CreatedTechnicianSuccess",
+    );
+    assert.equal(technicianCreation.responses["409"].$ref, "#/components/responses/Conflict");
     const operations = Object.values(document.paths).flatMap((pathItem) =>
       Object.values(pathItem).filter(
         (operation) => operation && typeof operation === "object" && operation.operationId,

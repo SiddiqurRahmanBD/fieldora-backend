@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from "../auth/password.js";
 import type {
   adminUsersQuerySchema,
   changePasswordSchema,
+  createTechnicianSchema,
   customerProfileUpdateSchema,
   technicianProfileUpdateSchema,
   userProfileUpdateSchema,
@@ -21,6 +22,7 @@ type TechnicianUpdate = z.output<typeof technicianProfileUpdateSchema>;
 type PasswordChange = z.output<typeof changePasswordSchema>;
 type AdminQuery = z.output<typeof adminUsersQuerySchema>;
 type AdminTechnicianRate = z.output<typeof import("./user.schemas.js").adminTechnicianRateSchema>;
+type CreateTechnician = z.output<typeof createTechnicianSchema>;
 
 export interface UserServiceDependencies {
   getPrismaClient: () => UsersPrisma;
@@ -41,12 +43,94 @@ const safeUserSelect = {
   updatedAt: true,
 } satisfies Prisma.UserSelect;
 
+const createdTechnicianUserSelect = {
+  id: true,
+  email: true,
+  emailVerified: true,
+  firstName: true,
+  lastName: true,
+  phone: true,
+  role: true,
+  status: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.UserSelect;
+
+const createdTechnicianProfileSelect = {
+  id: true,
+  bio: true,
+  experienceYears: true,
+  hourlyRate: true,
+  serviceArea: true,
+  isAvailable: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.TechnicianProfileSelect;
+
+function emailAlreadyExists(): AppError {
+  return new AppError("An account with this email already exists.", 409, "EMAIL_ALREADY_EXISTS");
+}
+
+function isPrismaUniqueConstraintError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
+}
+
 function missingUser(): AppError {
   return new AppError("User was not found.", 404, "USER_NOT_FOUND");
 }
 
 export function createUserService(dependencies: UserServiceDependencies) {
   return {
+    async createTechnician(input: CreateTechnician) {
+      const prisma = dependencies.getPrismaClient();
+      const existingUser = await prisma.user.findFirst({
+        where: { email: { equals: input.email, mode: "insensitive" } },
+        select: { id: true },
+      });
+      if (existingUser) throw emailAlreadyExists();
+
+      const passwordHash = await dependencies.hashPassword(input.password);
+      try {
+        return await prisma.$transaction(async (transaction) => {
+          const user = await transaction.user.create({
+            data: {
+              email: input.email,
+              passwordHash,
+              firstName: input.firstName,
+              lastName: input.lastName,
+              ...(input.phone === undefined ? {} : { phone: input.phone }),
+              role: "TECHNICIAN",
+            },
+            select: createdTechnicianUserSelect,
+          });
+
+          const technicianProfile = await transaction.technicianProfile.create({
+            data: {
+              userId: user.id,
+              ...(input.bio === undefined ? {} : { bio: input.bio }),
+              ...(input.experienceYears === undefined
+                ? {}
+                : { experienceYears: input.experienceYears }),
+              ...(input.hourlyRate === undefined ? {} : { hourlyRate: input.hourlyRate }),
+              ...(input.serviceArea === undefined
+                ? {}
+                : {
+                    serviceArea:
+                      input.serviceArea === null
+                        ? Prisma.DbNull
+                        : (input.serviceArea as Prisma.InputJsonValue),
+                  }),
+            },
+            select: createdTechnicianProfileSelect,
+          });
+
+          return { ...user, technicianProfile };
+        });
+      } catch (error) {
+        if (isPrismaUniqueConstraintError(error)) throw emailAlreadyExists();
+        throw error;
+      }
+    },
     async getMe(userId: string) {
       const user = await dependencies.getPrismaClient().user.findUnique({
         where: { id: userId, deletedAt: null },

@@ -57,6 +57,13 @@ export const technicianProfileSchema = z
   })
   .strict();
 
+export const createdTechnicianSchema = safeUserSchema
+  .extend({
+    role: z.literal("TECHNICIAN"),
+    technicianProfile: technicianProfileSchema,
+  })
+  .strict();
+
 export const publicCategorySchema = z
   .object({
     id: z.string().uuid(),

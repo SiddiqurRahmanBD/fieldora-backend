@@ -17,6 +17,7 @@ No profile route accepts a user ID. The account ID always comes from the verifie
 
 ## Administration
 
+- `POST /admin/users/technicians` requires `ADMIN` and creates a Technician user and profile in one transaction. Required fields are `firstName`, `lastName`, `email`, and a strong initial `password`; optional fields are `phone`, `bio`, `experienceYears`, `hourlyRate`, and `serviceArea`. The role is always `TECHNICIAN` and cannot be supplied by the client. The password is hashed and never returned.
 - `GET /admin/users?page=1&pageSize=20&role=CUSTOMER&status=ACTIVE` requires `ADMIN` and returns safe paginated user records.
 - `GET /admin/users/:userId` requires `ADMIN`.
 - `PATCH /admin/users/:userId/status` requires `ADMIN` and accepts only a `UserStatus` value.

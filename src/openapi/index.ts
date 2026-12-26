@@ -34,6 +34,7 @@ import {
   adminTechnicianRateSchema,
   adminUsersQuerySchema,
   changePasswordSchema,
+  createTechnicianSchema,
   customerProfileUpdateSchema,
   technicianProfileUpdateSchema,
   updateUserStatusSchema,
@@ -71,6 +72,7 @@ import {
   authUserSchema,
   cancelledWorkOrderSchema,
   checkoutSessionResultSchema,
+  createdTechnicianSchema,
   customerProfileSchema,
   customerServiceRequestSchema,
   invoiceLineSchema,
@@ -130,6 +132,7 @@ openApiRegistry.register("TechnicianProfileUpdateRequest", technicianProfileUpda
 openApiRegistry.register("ChangePasswordRequest", changePasswordSchema);
 openApiRegistry.register("UpdateUserStatusRequest", updateUserStatusSchema);
 openApiRegistry.register("AdminTechnicianRateRequest", adminTechnicianRateSchema);
+openApiRegistry.register("CreateTechnicianRequest", createTechnicianSchema);
 openApiRegistry.register("CreateCategoryRequest", createCategorySchema);
 openApiRegistry.register("UpdateCategoryRequest", updateCategorySchema);
 openApiRegistry.register("CreateServiceRequest", createServiceSchema);
@@ -321,6 +324,11 @@ successResponse(
   "SafeUserSuccess",
   safeUserSchema,
   "User data returned without password or token fields.",
+);
+successResponse(
+  "CreatedTechnicianSuccess",
+  createdTechnicianSchema,
+  "Technician account and profile created without authentication secrets.",
 );
 successResponse("CustomerProfileSuccess", customerProfileSchema, "Customer profile returned.");
 successResponse(

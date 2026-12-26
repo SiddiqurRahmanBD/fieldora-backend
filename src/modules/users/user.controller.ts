@@ -1,11 +1,12 @@
 import type { RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
-import { sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { sendCreated, sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
 import type {
   adminTechnicianRateSchema,
   adminUsersQuerySchema,
   changePasswordSchema,
+  createTechnicianSchema,
   customerProfileUpdateSchema,
   technicianProfileUpdateSchema,
   updateUserStatusSchema,
@@ -30,6 +31,7 @@ type AdminTechnicianRateValidation = ValidationMiddleware<{
   params: typeof userIdParamsSchema;
   body: typeof adminTechnicianRateSchema;
 }>;
+type CreateTechnicianValidation = ValidationMiddleware<{ body: typeof createTechnicianSchema }>;
 
 function requireUserId(request: Parameters<RequestHandler>[0]): string {
   const userId = request.authenticatedUser?.id;
@@ -128,6 +130,20 @@ export function createAdminListUsersController(
     const query = validation.getData(request).query;
     const result = await service.listUsers(query);
     sendPaginated(response, "Users retrieved successfully.", result.items, result);
+  };
+}
+
+export function createAdminCreateTechnicianController(
+  validation: CreateTechnicianValidation,
+  service: Pick<typeof userService, "createTechnician"> = userService,
+): RequestHandler {
+  return async (request, response) => {
+    const { body } = validation.getData(request);
+    sendCreated(
+      response,
+      "Technician account created successfully.",
+      await service.createTechnician(body),
+    );
   };
 }
 

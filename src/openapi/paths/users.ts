@@ -110,6 +110,24 @@ openApiRegistry.registerPath({
 });
 
 openApiRegistry.registerPath({
+  method: "post",
+  path: "/api/v1/admin/users/technicians",
+  operationId: "adminCreateTechnician",
+  tags: ["Users"],
+  summary: "Create a Technician account",
+  description:
+    "Creates a Technician user and profile atomically. The request password is hashed and is never returned.",
+  ...bearerRoles(["ADMIN"]),
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: requestSchemaRef("CreateTechnicianRequest") } },
+    },
+  },
+  responses: operationResponses("CreatedTechnicianSuccess", 201, [400, 401, 403, 409, 500]),
+});
+
+openApiRegistry.registerPath({
   method: "get",
   path: "/api/v1/admin/users",
   operationId: "adminListUsers",

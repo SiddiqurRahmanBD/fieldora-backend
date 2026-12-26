@@ -91,7 +91,7 @@ test("OpenAPI foundation has the expected document metadata", () => {
   assert.equal(openApiDocument.info.title, "Fieldora API");
   assert.equal(openApiDocument.info.version, "1.0.0");
   assert.equal(openApiDocument.servers[0].url, "http://localhost:3000");
-  assert.equal(Object.keys(openApiDocument.paths).length, 77);
+  assert.equal(Object.keys(openApiDocument.paths).length, 78);
 });
 
 test("OpenAPI foundation registers security schemes", () => {
@@ -167,6 +167,7 @@ test("supported reusable response components are registered with matching envelo
     "AuthSessionSuccess",
     "Ok",
     "Created",
+    "CreatedTechnicianSuccess",
     "CustomerProfileSuccess",
     "EmptySuccess",
     "NoContent",
@@ -293,6 +294,18 @@ test("representative Zod schemas describe client-facing inputs", () => {
     "name",
     "password",
   ]);
+  assert.deepEqual(Object.keys(schemas.CreateTechnicianRequest.properties).sort(), [
+    "bio",
+    "email",
+    "experienceYears",
+    "firstName",
+    "hourlyRate",
+    "lastName",
+    "password",
+    "phone",
+    "serviceArea",
+  ]);
+  assert.equal(schemas.CreateTechnicianRequest.additionalProperties, false);
   assert.equal(schemas.UserIdParams.properties.userId.format, "uuid");
   assert.equal(schemas.AdminUsersQuery.properties.page.type, "string");
   assert.equal(schemas.AdminUsersQuery.properties.pageSize.type, "string");
@@ -314,6 +327,7 @@ test("all registered authentication, user, and catalog operations remain documen
     "PATCH /api/v1/users/me/technician-profile",
     "POST /api/v1/users/change-password",
     "GET /api/v1/admin/users",
+    "POST /api/v1/admin/users/technicians",
     "GET /api/v1/admin/users/{userId}",
     "PATCH /api/v1/admin/users/{userId}/status",
     "PATCH /api/v1/admin/users/{userId}/technician-profile",
@@ -349,7 +363,7 @@ test("all registered authentication, user, and catalog operations remain documen
         !key.includes("/reviews"),
     )
     .sort();
-  assert.equal(actualOperations.length, 31);
+  assert.equal(actualOperations.length, 32);
   assert.deepEqual(actualOperations, expectedOperations.sort());
 });
 
@@ -387,7 +401,7 @@ test("all service request and scheduling operations for Step 17.4 are documented
         !reviewOperations.includes(key),
     )
     .sort();
-  assert.equal(actualOperations.length, 53);
+  assert.equal(actualOperations.length, 54);
   assert.deepEqual(
     actualOperations,
     [
@@ -407,6 +421,7 @@ test("all service request and scheduling operations for Step 17.4 are documented
         "PATCH /api/v1/users/me/technician-profile",
         "POST /api/v1/users/change-password",
         "GET /api/v1/admin/users",
+        "POST /api/v1/admin/users/technicians",
         "GET /api/v1/admin/users/{userId}",
         "PATCH /api/v1/admin/users/{userId}/status",
         "PATCH /api/v1/admin/users/{userId}/technician-profile",
@@ -434,7 +449,7 @@ test("all Step 17.5 work execution and attachment routes are documented exactly"
     .map(operationKey)
     .filter((key) => !step176Operations.includes(key) && !reviewOperations.includes(key))
     .sort();
-  assert.equal(actual.length, 70);
+  assert.equal(actual.length, 71);
   assert.deepEqual(
     actual.filter((key) => step175Operations.includes(key)),
     [...step175Operations].sort(),
@@ -443,7 +458,7 @@ test("all Step 17.5 work execution and attachment routes are documented exactly"
 
 test("Step 18 review routes are documented with the existing API operations", () => {
   const actual = getOperations().map(operationKey).sort();
-  assert.equal(actual.length, 90);
+  assert.equal(actual.length, 91);
   assert.deepEqual(
     actual.filter((key) => step176Operations.includes(key)),
     [...step176Operations].sort(),
