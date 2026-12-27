@@ -2,6 +2,12 @@ import { Prisma, type PrismaClient, type UserStatus } from "@prisma/client";
 import type { z } from "zod";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import {
+  type AuditContext,
+  type AuditLogClient,
+  type AuditLogWriter,
+  auditService,
+} from "../audit/audit.service.js";
 import { hashPassword, verifyPassword } from "../auth/password.js";
 import type {
   adminUsersQuerySchema,
@@ -15,7 +21,8 @@ import type {
 type UsersPrisma = Pick<
   PrismaClient,
   "user" | "customerProfile" | "technicianProfile" | "refreshToken" | "$transaction"
->;
+> &
+  AuditLogClient;
 type UserUpdate = z.output<typeof userProfileUpdateSchema>;
 type CustomerUpdate = z.output<typeof customerProfileUpdateSchema>;
 type TechnicianUpdate = z.output<typeof technicianProfileUpdateSchema>;
@@ -28,6 +35,7 @@ export interface UserServiceDependencies {
   getPrismaClient: () => UsersPrisma;
   hashPassword: (password: string) => Promise<string>;
   verifyPassword: (hash: string, password: string) => Promise<boolean>;
+  auditLogger?: AuditLogWriter;
 }
 
 const safeUserSelect = {
@@ -80,8 +88,9 @@ function missingUser(): AppError {
 }
 
 export function createUserService(dependencies: UserServiceDependencies) {
+  const auditLogger = dependencies.auditLogger ?? auditService;
   return {
-    async createTechnician(input: CreateTechnician) {
+    async createTechnician(input: CreateTechnician, auditContext?: AuditContext) {
       const prisma = dependencies.getPrismaClient();
       const existingUser = await prisma.user.findFirst({
         where: { email: { equals: input.email, mode: "insensitive" } },
@@ -91,7 +100,7 @@ export function createUserService(dependencies: UserServiceDependencies) {
 
       const passwordHash = await dependencies.hashPassword(input.password);
       try {
-        return await prisma.$transaction(async (transaction) => {
+        const created = await prisma.$transaction(async (transaction) => {
           const user = await transaction.user.create({
             data: {
               email: input.email,
@@ -126,6 +135,23 @@ export function createUserService(dependencies: UserServiceDependencies) {
 
           return { ...user, technicianProfile };
         });
+        await auditLogger.log(
+          {
+            actorId: auditContext?.actorId ?? null,
+            action: "TECHNICIAN_CREATED",
+            entityType: "User",
+            entityId: created.id,
+            metadata: {
+              role: created.role,
+              status: created.status,
+              technicianProfileId: created.technicianProfile.id,
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        return created;
       } catch (error) {
         if (isPrismaUniqueConstraintError(error)) throw emailAlreadyExists();
         throw error;
@@ -274,11 +300,11 @@ export function createUserService(dependencies: UserServiceDependencies) {
       if (!user) throw missingUser();
       return user;
     },
-    async updateUserStatus(userId: string, status: UserStatus) {
+    async updateUserStatus(userId: string, status: UserStatus, auditContext?: AuditContext) {
       const prisma = dependencies.getPrismaClient();
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          await prisma.$transaction(
+          const previous = await prisma.$transaction(
             async (transaction) => {
               const target = await transaction.user.findFirst({
                 where: { id: userId, deletedAt: null },
@@ -315,10 +341,28 @@ export function createUserService(dependencies: UserServiceDependencies) {
                   "USER_STATUS_CONFLICT",
                 );
               }
+              return target;
             },
             { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
           );
-          return this.getUser(userId);
+          const updated = await this.getUser(userId);
+          await auditLogger.log(
+            {
+              actorId: auditContext?.actorId ?? null,
+              action: "USER_STATUS_UPDATED",
+              entityType: "User",
+              entityId: updated.id,
+              metadata: {
+                role: previous.role,
+                previousStatus: previous.status,
+                newStatus: status,
+              },
+              requestId: auditContext?.requestId ?? null,
+              ipAddress: auditContext?.ipAddress ?? null,
+            },
+            prisma,
+          );
+          return updated;
         } catch (error) {
           if (!isSerializationConflict(error)) throw error;
           if (attempt === 2) {
@@ -332,7 +376,11 @@ export function createUserService(dependencies: UserServiceDependencies) {
       }
       throw new AppError("The user status could not be updated.", 409, "USER_STATUS_CONFLICT");
     },
-    async updateTechnicianHourlyRate(userId: string, input: AdminTechnicianRate) {
+    async updateTechnicianHourlyRate(
+      userId: string,
+      input: AdminTechnicianRate,
+      auditContext?: AuditContext,
+    ) {
       const prisma = dependencies.getPrismaClient();
       const technician = await prisma.technicianProfile.updateMany({
         where: {
@@ -345,7 +393,23 @@ export function createUserService(dependencies: UserServiceDependencies) {
       if (technician.count !== 1) {
         throw new AppError("Technician profile was not found.", 404, "PROFILE_NOT_FOUND");
       }
-      return this.getTechnicianProfile(userId);
+      const profile = await this.getTechnicianProfile(userId);
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? null,
+          action: "TECHNICIAN_RATE_UPDATED",
+          entityType: "TechnicianProfile",
+          entityId: profile.id,
+          metadata: {
+            userId,
+            hourlyRate: profile.hourlyRate.toFixed(2),
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      return profile;
     },
   };
 }

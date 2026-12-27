@@ -3,6 +3,18 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import {
+  type AuditContext,
+  type AuditLogClient,
+  type AuditLogWriter,
+  auditService,
+} from "../audit/audit.service.js";
+import {
+  type NotificationClient,
+  type NotificationWriter,
+  notificationService,
+  resolveCustomerUserId,
+} from "../notifications/notification.service.js";
 import type {
   adminServiceRequestListQuerySchema,
   createServiceRequestSchema,
@@ -20,7 +32,9 @@ type ServiceRequestPrisma = Pick<
   | "workOrder"
   | "workOrderStatusHistory"
   | "$transaction"
->;
+> &
+  AuditLogClient &
+  NotificationClient;
 type NewRequest = z.output<typeof createServiceRequestSchema>;
 type CustomerListQuery = z.output<typeof customerServiceRequestListQuerySchema>;
 type AdminListQuery = z.output<typeof adminServiceRequestListQuerySchema>;
@@ -28,6 +42,8 @@ type RejectRequest = z.output<typeof rejectServiceRequestSchema>;
 
 export interface ServiceRequestDependencies {
   getPrismaClient: () => ServiceRequestPrisma;
+  auditLogger?: AuditLogWriter;
+  notificationWriter?: NotificationWriter;
 }
 
 const historySelect = {
@@ -138,6 +154,8 @@ async function getCustomerProfileId(prisma: ServiceRequestPrisma, userId: string
 }
 
 export function createServiceRequestService(dependencies: ServiceRequestDependencies) {
+  const auditLogger = dependencies.auditLogger ?? auditService;
+  const notificationWriter = dependencies.notificationWriter ?? notificationService;
   return {
     async create(userId: string, input: NewRequest) {
       const prisma = dependencies.getPrismaClient();
@@ -313,80 +331,119 @@ export function createServiceRequestService(dependencies: ServiceRequestDependen
       if (!request) throw missingRequest();
       return request;
     },
-    async approve(requestId: string, adminUserId: string) {
+    async approve(requestId: string, adminUserId: string, auditContext?: AuditContext) {
       const prisma = dependencies.getPrismaClient();
       try {
-        return await withSerializableRetry(prisma, async (transaction) => {
-          const request = await transaction.serviceRequest.findFirst({
-            where: { id: requestId, deletedAt: null },
-            select: {
-              id: true,
-              customerId: true,
-              serviceId: true,
-              addressId: true,
-              serviceNameSnapshot: true,
-              servicePriceSnapshot: true,
-              currencySnapshot: true,
-              addressSnapshot: true,
-              priority: true,
-              status: true,
-            },
-          });
-          if (!request) throw missingRequest();
-          if (request.status !== "REQUESTED") throw invalidTransition();
-          if (!request.currencySnapshot) {
-            throw new AppError(
-              "This legacy request has no captured currency and requires manual reconciliation.",
-              409,
-              "REQUEST_CURRENCY_UNAVAILABLE",
-            );
-          }
+        const { workOrder, customerProfileId } = await withSerializableRetry(
+          prisma,
+          async (transaction) => {
+            const request = await transaction.serviceRequest.findFirst({
+              where: { id: requestId, deletedAt: null },
+              select: {
+                id: true,
+                customerId: true,
+                serviceId: true,
+                addressId: true,
+                serviceNameSnapshot: true,
+                servicePriceSnapshot: true,
+                currencySnapshot: true,
+                addressSnapshot: true,
+                priority: true,
+                status: true,
+              },
+            });
+            if (!request) throw missingRequest();
+            if (request.status !== "REQUESTED") throw invalidTransition();
+            if (!request.currencySnapshot) {
+              throw new AppError(
+                "This legacy request has no captured currency and requires manual reconciliation.",
+                409,
+                "REQUEST_CURRENCY_UNAVAILABLE",
+              );
+            }
 
-          const now = new Date();
-          const update = await transaction.serviceRequest.updateMany({
-            where: { id: requestId, status: "REQUESTED", deletedAt: null },
-            data: { status: "APPROVED", reviewedById: adminUserId, reviewedAt: now },
-          });
-          if (update.count !== 1) throw invalidTransition();
+            const now = new Date();
+            const update = await transaction.serviceRequest.updateMany({
+              where: { id: requestId, status: "REQUESTED", deletedAt: null },
+              data: { status: "APPROVED", reviewedById: adminUserId, reviewedAt: now },
+            });
+            if (update.count !== 1) throw invalidTransition();
 
-          const workOrder = await transaction.workOrder.create({
-            data: {
-              workOrderNumber: `WO-${randomUUID()}`,
-              serviceRequestId: request.id,
-              customerId: request.customerId,
-              serviceId: request.serviceId,
-              addressId: request.addressId,
-              serviceNameSnapshot: request.serviceNameSnapshot,
-              addressSnapshot: request.addressSnapshot as Prisma.InputJsonValue,
-              agreedPrice: request.servicePriceSnapshot,
-              currency: request.currencySnapshot,
-              priority: request.priority,
-              status: "APPROVED",
-            },
-            select: workOrderSummarySelect,
-          });
-          await transaction.serviceRequestStatusHistory.create({
-            data: {
-              serviceRequestId: request.id,
-              fromStatus: "REQUESTED",
-              toStatus: "APPROVED",
-              changedById: adminUserId,
-              note: "Approved by administrator.",
-            },
-            select: { id: true },
-          });
-          await transaction.workOrderStatusHistory.create({
-            data: {
+            const createdWorkOrder = await transaction.workOrder.create({
+              data: {
+                workOrderNumber: `WO-${randomUUID()}`,
+                serviceRequestId: request.id,
+                customerId: request.customerId,
+                serviceId: request.serviceId,
+                addressId: request.addressId,
+                serviceNameSnapshot: request.serviceNameSnapshot,
+                addressSnapshot: request.addressSnapshot as Prisma.InputJsonValue,
+                agreedPrice: request.servicePriceSnapshot,
+                currency: request.currencySnapshot,
+                priority: request.priority,
+                status: "APPROVED",
+              },
+              select: workOrderSummarySelect,
+            });
+            await transaction.serviceRequestStatusHistory.create({
+              data: {
+                serviceRequestId: request.id,
+                fromStatus: "REQUESTED",
+                toStatus: "APPROVED",
+                changedById: adminUserId,
+                note: "Approved by administrator.",
+              },
+              select: { id: true },
+            });
+            await transaction.workOrderStatusHistory.create({
+              data: {
+                workOrderId: createdWorkOrder.id,
+                fromStatus: null,
+                toStatus: "APPROVED",
+                changedById: adminUserId,
+                note: "Work order created from approved service request.",
+              },
+              select: { id: true },
+            });
+            return { workOrder: createdWorkOrder, customerProfileId: request.customerId };
+          },
+        );
+        await auditLogger.log(
+          {
+            actorId: auditContext?.actorId ?? adminUserId,
+            action: "SERVICE_REQUEST_APPROVED",
+            entityType: "ServiceRequest",
+            entityId: requestId,
+            metadata: {
+              previousStatus: "REQUESTED",
+              newStatus: "APPROVED",
               workOrderId: workOrder.id,
-              fromStatus: null,
-              toStatus: "APPROVED",
-              changedById: adminUserId,
-              note: "Work order created from approved service request.",
+              workOrderNumber: workOrder.workOrderNumber,
             },
-            select: { id: true },
-          });
-          return workOrder;
-        });
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        const customerUserId = await resolveCustomerUserId(prisma, customerProfileId);
+        if (customerUserId) {
+          await notificationWriter.notify(
+            {
+              userId: customerUserId,
+              type: "REQUEST",
+              title: "Service request approved",
+              body: `Your service request has been approved and work order ${workOrder.workOrderNumber} was created.`,
+              eventKey: `SERVICE_REQUEST_APPROVED:${requestId}`,
+              data: {
+                serviceRequestId: requestId,
+                workOrderId: workOrder.id,
+                workOrderNumber: workOrder.workOrderNumber,
+              },
+            },
+            prisma,
+          );
+        }
+        return workOrder;
       } catch (error) {
         if (isPrismaCode(error, "P2002")) {
           throw new AppError(
@@ -398,9 +455,14 @@ export function createServiceRequestService(dependencies: ServiceRequestDependen
         throw error;
       }
     },
-    async reject(requestId: string, adminUserId: string, input: RejectRequest) {
+    async reject(
+      requestId: string,
+      adminUserId: string,
+      input: RejectRequest,
+      auditContext?: AuditContext,
+    ) {
       const prisma = dependencies.getPrismaClient();
-      return prisma.$transaction(async (transaction) => {
+      const rejected = await prisma.$transaction(async (transaction) => {
         const update = await transaction.serviceRequest.updateMany({
           where: { id: requestId, status: "REQUESTED", deletedAt: null },
           data: {
@@ -433,6 +495,39 @@ export function createServiceRequestService(dependencies: ServiceRequestDependen
           select: adminRequestSelect,
         });
       });
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? adminUserId,
+          action: "SERVICE_REQUEST_REJECTED",
+          entityType: "ServiceRequest",
+          entityId: requestId,
+          metadata: {
+            previousStatus: "REQUESTED",
+            newStatus: "REJECTED",
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      const rejectedCustomerUserId =
+        rejected && "customer" in rejected && rejected.customer?.user?.id
+          ? rejected.customer.user.id
+          : null;
+      if (rejectedCustomerUserId) {
+        await notificationWriter.notify(
+          {
+            userId: rejectedCustomerUserId,
+            type: "REQUEST",
+            title: "Service request rejected",
+            body: "Your service request was rejected by an administrator.",
+            eventKey: `SERVICE_REQUEST_REJECTED:${requestId}`,
+            data: { serviceRequestId: requestId },
+          },
+          prisma,
+        );
+      }
+      return rejected;
     },
   };
 }

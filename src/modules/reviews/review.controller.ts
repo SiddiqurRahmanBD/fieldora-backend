@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminReviewListQuerySchema,
   createReviewSchema,
@@ -43,7 +44,12 @@ export function createCustomerReviewController(
     sendCreated(
       response,
       "Review submitted.",
-      await service.create(authenticatedUserId(request), params.workOrderId, body),
+      await service.create(
+        authenticatedUserId(request),
+        params.workOrderId,
+        body,
+        extractAuditContext(request),
+      ),
     );
   };
 }
@@ -104,7 +110,7 @@ export function createAdminReviewModerationController(
     sendSuccess(
       response,
       body.isPublished ? "Review published." : "Review unpublished.",
-      await service.setPublished(params.reviewId, body.isPublished),
+      await service.setPublished(params.reviewId, body.isPublished, extractAuditContext(request)),
     );
   };
 }

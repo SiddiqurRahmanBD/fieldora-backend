@@ -1,5 +1,10 @@
 import { OpenApiGeneratorV31 } from "@asteasolutions/zod-to-openapi";
 import { z } from "zod";
+import {
+  createCustomerAddressSchema,
+  customerAddressIdParamsSchema,
+  updateCustomerAddressSchema,
+} from "../modules/addresses/address.schemas.js";
 import { googleLinkSchema, googleLoginSchema } from "../modules/auth/google.schema.js";
 import { loginSchema } from "../modules/auth/login.schema.js";
 import { registerCustomerSchema } from "../modules/auth/registration.schema.js";
@@ -7,6 +12,7 @@ import {
   generateInvoiceSchema,
   updateDraftInvoiceSchema,
 } from "../modules/invoices/invoice.schemas.js";
+import { createAdminNotificationSchema } from "../modules/notifications/notification.schemas.js";
 import {
   createReviewSchema,
   moderateReviewSchema,
@@ -61,6 +67,7 @@ import {
   adminAssignmentSchema,
   adminCategorySchema,
   adminExecutionWorkOrderSchema,
+  adminOverviewReportSchema,
   adminServiceRequestSchema,
   adminServiceSchema,
   adminTechnicianDetailSchema,
@@ -69,28 +76,42 @@ import {
   arrivalResultSchema,
   attachmentDeletedSchema,
   attachmentMetadataSchema,
+  auditLogSchema,
   authUserSchema,
   cancelledWorkOrderSchema,
   checkoutSessionResultSchema,
   createdTechnicianSchema,
+  customerAddressSchema,
+  customerAnalyticsReportSchema,
   customerProfileSchema,
   customerServiceRequestSchema,
+  customerSummaryReportSchema,
+  deletedCustomerAddressSchema,
+  deletedNotificationSchema,
   invoiceLineSchema,
   invoiceSchema,
+  markAllNotificationsReadSchema,
+  notificationSchema,
+  operationalAnalyticsReportSchema,
   paginatedItemsSchema,
   paymentSchema,
   privateAttachmentSchema,
   publicCategorySchema,
   publicServiceSchema,
   registeredCustomerSchema,
+  revenueReportSchema,
+  reviewAnalyticsReportSchema,
   reviewSchema,
   safeUserSchema,
+  serviceAnalyticsReportSchema,
   serviceRequestWorkOrderSummarySchema,
   stripeWebhookResultSchema,
+  technicianAnalyticsReportSchema,
   technicianAssignmentSchema,
   technicianAvailabilityResultSchema,
   technicianExecutionWorkOrderSchema,
   technicianProfileSchema,
+  technicianSummaryReportSchema,
   workCompletedResultSchema,
   workExecutionAttachmentMetadataSchema,
   workExecutionServiceReportSchema,
@@ -106,9 +127,13 @@ import "./paths/catalog.js";
 import "./paths/service-requests.js";
 import "./paths/scheduling.js";
 import "./paths/work-execution.js";
+import "./paths/addresses.js";
 import "./paths/attachments.js";
+import "./paths/audit-logs.js";
 import "./paths/invoices.js";
+import "./paths/notifications.js";
 import "./paths/payments.js";
+import "./paths/reports.js";
 import "./paths/reviews.js";
 
 openApiRegistry.register("LoginRequest", loginSchema);
@@ -128,6 +153,10 @@ openApiRegistry.register(
 );
 openApiRegistry.register("UserProfileUpdateRequest", userProfileUpdateSchema);
 openApiRegistry.register("CustomerProfileUpdateRequest", customerProfileUpdateSchema);
+openApiRegistry.register("CreateCustomerAddressRequest", createCustomerAddressSchema);
+// Publish the validated wire object while runtime refinement requires a non-empty patch.
+openApiRegistry.register("UpdateCustomerAddressRequest", updateCustomerAddressSchema.innerType());
+openApiRegistry.register("CustomerAddressIdParams", customerAddressIdParamsSchema);
 openApiRegistry.register("TechnicianProfileUpdateRequest", technicianProfileUpdateSchema);
 openApiRegistry.register("ChangePasswordRequest", changePasswordSchema);
 openApiRegistry.register("UpdateUserStatusRequest", updateUserStatusSchema);
@@ -251,6 +280,22 @@ openApiRegistry.register("AuthUser", authUserSchema);
 openApiRegistry.register("RegisteredCustomer", registeredCustomerSchema);
 openApiRegistry.register("SafeUser", safeUserSchema);
 openApiRegistry.register("CustomerProfile", customerProfileSchema);
+openApiRegistry.register("CustomerAddress", customerAddressSchema);
+openApiRegistry.register("DeletedCustomerAddress", deletedCustomerAddressSchema);
+openApiRegistry.register("CreateAdminNotificationRequest", createAdminNotificationSchema);
+openApiRegistry.register("AuditLog", auditLogSchema);
+openApiRegistry.register("Notification", notificationSchema);
+openApiRegistry.register("MarkAllNotificationsRead", markAllNotificationsReadSchema);
+openApiRegistry.register("DeletedNotification", deletedNotificationSchema);
+openApiRegistry.register("AdminOverviewReport", adminOverviewReportSchema);
+openApiRegistry.register("RevenueReport", revenueReportSchema);
+openApiRegistry.register("ServiceAnalyticsReport", serviceAnalyticsReportSchema);
+openApiRegistry.register("TechnicianAnalyticsReport", technicianAnalyticsReportSchema);
+openApiRegistry.register("CustomerAnalyticsReport", customerAnalyticsReportSchema);
+openApiRegistry.register("ReviewAnalyticsReport", reviewAnalyticsReportSchema);
+openApiRegistry.register("OperationalAnalyticsReport", operationalAnalyticsReportSchema);
+openApiRegistry.register("CustomerSummaryReport", customerSummaryReportSchema);
+openApiRegistry.register("TechnicianSummaryReport", technicianSummaryReportSchema);
 openApiRegistry.register("TechnicianProfile", technicianProfileSchema);
 openApiRegistry.register("PublicServiceCategory", publicCategorySchema);
 openApiRegistry.register("AdminServiceCategory", adminCategorySchema);
@@ -331,6 +376,78 @@ successResponse(
   "Technician account and profile created without authentication secrets.",
 );
 successResponse("CustomerProfileSuccess", customerProfileSchema, "Customer profile returned.");
+successResponse("CustomerAddressCreated", customerAddressSchema, "Customer address created.");
+successResponse("CustomerAddressSuccess", customerAddressSchema, "Customer address returned.");
+successResponse(
+  "CustomerAddressListSuccess",
+  z.array(customerAddressSchema),
+  "Customer addresses returned.",
+);
+successResponse(
+  "CustomerAddressDeletedSuccess",
+  deletedCustomerAddressSchema,
+  "Customer address soft-deleted.",
+);
+successResponse("AuditLogSuccess", auditLogSchema, "Audit log returned.");
+successResponse(
+  "AuditLogListSuccess",
+  paginatedItemsSchema(auditLogSchema),
+  "Paginated audit logs returned.",
+);
+successResponse("NotificationCreated", notificationSchema, "Notification created.");
+successResponse("NotificationSuccess", notificationSchema, "Notification returned.");
+successResponse(
+  "NotificationListSuccess",
+  paginatedItemsSchema(notificationSchema),
+  "Paginated notifications returned.",
+);
+successResponse(
+  "MarkAllNotificationsReadSuccess",
+  markAllNotificationsReadSchema,
+  "All unread notifications marked as read.",
+);
+successResponse("DeletedNotificationSuccess", deletedNotificationSchema, "Notification deleted.");
+successResponse(
+  "AdminOverviewReportSuccess",
+  adminOverviewReportSchema,
+  "Dashboard overview returned.",
+);
+successResponse("RevenueReportSuccess", revenueReportSchema, "Revenue analytics returned.");
+successResponse(
+  "ServiceAnalyticsReportSuccess",
+  serviceAnalyticsReportSchema,
+  "Service analytics returned.",
+);
+successResponse(
+  "TechnicianAnalyticsReportSuccess",
+  technicianAnalyticsReportSchema,
+  "Technician analytics returned.",
+);
+successResponse(
+  "CustomerAnalyticsReportSuccess",
+  customerAnalyticsReportSchema,
+  "Customer analytics returned.",
+);
+successResponse(
+  "ReviewAnalyticsReportSuccess",
+  reviewAnalyticsReportSchema,
+  "Review analytics returned.",
+);
+successResponse(
+  "OperationalAnalyticsReportSuccess",
+  operationalAnalyticsReportSchema,
+  "Operational analytics returned.",
+);
+successResponse(
+  "CustomerSummaryReportSuccess",
+  customerSummaryReportSchema,
+  "Customer report summary returned.",
+);
+successResponse(
+  "TechnicianSummaryReportSuccess",
+  technicianSummaryReportSchema,
+  "Technician report summary returned.",
+);
 successResponse(
   "TechnicianProfileSuccess",
   technicianProfileSchema,
@@ -640,6 +757,7 @@ export const openApiDocument: ReturnType<OpenApiGeneratorV31["generateDocument"]
         name: "Users",
         description: "Current-user, customer, technician, and admin user operations.",
       },
+      { name: "Customer Addresses", description: "Customer-owned address management." },
       {
         name: "Public Catalog",
         description: "Public discovery of active service categories and services.",
@@ -652,6 +770,9 @@ export const openApiDocument: ReturnType<OpenApiGeneratorV31["generateDocument"]
       { name: "Invoices", description: "Invoice management and customer invoice access." },
       { name: "Payments", description: "Stripe checkout, payment records, and webhooks." },
       { name: "Reviews", description: "Customer work-order reviews and admin moderation." },
+      { name: "Audit Logs", description: "Administrative audit logging and security trails." },
+      { name: "Notifications", description: "In-app user notifications and admin management." },
+      { name: "Reports", description: "Role-scoped analytics and reporting summaries." },
       { name: "Health", description: "Application health and readiness." },
     ],
   });

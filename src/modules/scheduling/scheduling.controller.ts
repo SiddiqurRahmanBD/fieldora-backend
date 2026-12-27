@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminAppointmentQuerySchema,
   adminAssignmentQuerySchema,
@@ -102,6 +103,7 @@ export function createAssignmentController(validation: CreateAssignmentValidatio
       params.workOrderId,
       userId(request),
       body,
+      extractAuditContext(request),
     );
     sendCreated(response, "Technician assignment created successfully.", assignment);
   };
@@ -115,7 +117,12 @@ export function createCancelWorkOrderController(
     sendSuccess(
       response,
       "Work order cancelled successfully.",
-      await schedulingService.cancelWorkOrder(params.workOrderId, userId(request), body),
+      await schedulingService.cancelWorkOrder(
+        params.workOrderId,
+        userId(request),
+        body,
+        extractAuditContext(request),
+      ),
     );
   };
 }
@@ -136,7 +143,12 @@ export function createReassignController(validation: ReassignValidation): Reques
     sendSuccess(
       response,
       "Technician assignment updated successfully.",
-      await schedulingService.reassignAssignment(params.assignmentId, userId(request), body),
+      await schedulingService.reassignAssignment(
+        params.assignmentId,
+        userId(request),
+        body,
+        extractAuditContext(request),
+      ),
     );
   };
 }
@@ -175,7 +187,12 @@ export function createAppointmentController(
     sendCreated(
       response,
       "Appointment scheduled successfully.",
-      await schedulingService.createAppointment(params.workOrderId, userId(request), body),
+      await schedulingService.createAppointment(
+        params.workOrderId,
+        userId(request),
+        body,
+        extractAuditContext(request),
+      ),
     );
   };
 }
@@ -201,7 +218,12 @@ export function createRescheduleController(validation: RescheduleValidation): Re
     sendSuccess(
       response,
       "Appointment rescheduled successfully.",
-      await schedulingService.rescheduleAppointment(params.appointmentId, userId(request), body),
+      await schedulingService.rescheduleAppointment(
+        params.appointmentId,
+        userId(request),
+        body,
+        extractAuditContext(request),
+      ),
     );
   };
 }

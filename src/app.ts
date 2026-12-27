@@ -32,7 +32,7 @@ app.use((request, response, next) => {
       {
         requestId: request.requestId,
         method: request.method,
-        path: request.originalUrl,
+        path: request.path,
         statusCode: response.statusCode,
         durationMs: Number(process.hrtime.bigint() - startedAt) / 1_000_000,
       },

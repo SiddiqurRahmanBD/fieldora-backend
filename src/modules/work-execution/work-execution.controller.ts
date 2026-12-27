@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminWorkOrderExecutionQuerySchema,
   serviceReportSchema,
@@ -78,7 +79,11 @@ export function createStartWorkController(validation: EmptyBodyValidation): Requ
     sendSuccess(
       response,
       "Work started.",
-      await workExecutionService.start(authenticatedUserId(request), workOrderId),
+      await workExecutionService.start(
+        authenticatedUserId(request),
+        workOrderId,
+        extractAuditContext(request),
+      ),
     );
   };
 }
@@ -119,7 +124,11 @@ export function createCompleteWorkController(validation: EmptyBodyValidation): R
     sendSuccess(
       response,
       "Work order completed.",
-      await workExecutionService.complete(authenticatedUserId(request), workOrderId),
+      await workExecutionService.complete(
+        authenticatedUserId(request),
+        workOrderId,
+        extractAuditContext(request),
+      ),
     );
   };
 }

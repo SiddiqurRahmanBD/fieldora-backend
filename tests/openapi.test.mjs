@@ -85,13 +85,46 @@ const reviewOperations = [
   "GET /api/v1/admin/reviews/{reviewId}",
   "PATCH /api/v1/admin/reviews/{reviewId}/publication",
 ];
+const addressOperations = [
+  "POST /api/v1/customers/me/addresses",
+  "GET /api/v1/customers/me/addresses",
+  "GET /api/v1/customers/me/addresses/{addressId}",
+  "PATCH /api/v1/customers/me/addresses/{addressId}",
+  "DELETE /api/v1/customers/me/addresses/{addressId}",
+];
+const auditOperations = [
+  "GET /api/v1/admin/audit-logs",
+  "GET /api/v1/admin/audit-logs/{auditLogId}",
+];
+const notificationOperations = [
+  "GET /api/v1/notifications",
+  "PATCH /api/v1/notifications/read-all",
+  "GET /api/v1/notifications/{notificationId}",
+  "PATCH /api/v1/notifications/{notificationId}/read",
+  "DELETE /api/v1/notifications/{notificationId}",
+  "GET /api/v1/admin/notifications",
+  "POST /api/v1/admin/notifications",
+  "GET /api/v1/admin/notifications/{notificationId}",
+  "DELETE /api/v1/admin/notifications/{notificationId}",
+];
+const reportOperations = [
+  "GET /api/v1/admin/reports/overview",
+  "GET /api/v1/admin/reports/revenue",
+  "GET /api/v1/admin/reports/services",
+  "GET /api/v1/admin/reports/technicians",
+  "GET /api/v1/admin/reports/customers",
+  "GET /api/v1/admin/reports/reviews",
+  "GET /api/v1/admin/reports/operations",
+  "GET /api/v1/customers/me/reports/summary",
+  "GET /api/v1/technicians/me/reports/summary",
+];
 
 test("OpenAPI foundation has the expected document metadata", () => {
   assert.equal(openApiDocument.openapi, "3.1.0");
   assert.equal(openApiDocument.info.title, "Fieldora API");
   assert.equal(openApiDocument.info.version, "1.0.0");
   assert.equal(openApiDocument.servers[0].url, "http://localhost:3000");
-  assert.equal(Object.keys(openApiDocument.paths).length, 78);
+  assert.equal(Object.keys(openApiDocument.paths).length, 97);
 });
 
 test("OpenAPI foundation registers security schemes", () => {
@@ -162,12 +195,32 @@ test("supported reusable response components are registered with matching envelo
   const expected = [
     "AdminCategoryListSuccess",
     "AdminCategorySuccess",
+    "AdminOverviewReportSuccess",
     "AdminServiceListSuccess",
     "AdminServiceSuccess",
+    "AuditLogListSuccess",
+    "AuditLogSuccess",
+    "CustomerAnalyticsReportSuccess",
+    "CustomerSummaryReportSuccess",
+    "DeletedNotificationSuccess",
+    "MarkAllNotificationsReadSuccess",
+    "NotificationCreated",
+    "NotificationListSuccess",
+    "NotificationSuccess",
+    "OperationalAnalyticsReportSuccess",
+    "RevenueReportSuccess",
+    "ReviewAnalyticsReportSuccess",
+    "ServiceAnalyticsReportSuccess",
+    "TechnicianAnalyticsReportSuccess",
+    "TechnicianSummaryReportSuccess",
     "AuthSessionSuccess",
     "Ok",
     "Created",
     "CreatedTechnicianSuccess",
+    "CustomerAddressCreated",
+    "CustomerAddressDeletedSuccess",
+    "CustomerAddressListSuccess",
+    "CustomerAddressSuccess",
     "CustomerProfileSuccess",
     "EmptySuccess",
     "NoContent",
@@ -360,7 +413,10 @@ test("all registered authentication, user, and catalog operations remain documen
         !key.includes("/invoices") &&
         !key.includes("/payments/") &&
         !key.includes("/admin/payments") &&
-        !key.includes("/reviews"),
+        !key.includes("/reviews") &&
+        !key.includes("/audit-logs") &&
+        !key.includes("/notifications") &&
+        !key.includes("/reports/"),
     )
     .sort();
   assert.equal(actualOperations.length, 32);
@@ -398,7 +454,11 @@ test("all service request and scheduling operations for Step 17.4 are documented
       (key) =>
         !step175Operations.includes(key) &&
         !step176Operations.includes(key) &&
-        !reviewOperations.includes(key),
+        !reviewOperations.includes(key) &&
+        !addressOperations.includes(key) &&
+        !auditOperations.includes(key) &&
+        !notificationOperations.includes(key) &&
+        !reportOperations.includes(key),
     )
     .sort();
   assert.equal(actualOperations.length, 54);
@@ -447,7 +507,15 @@ test("all service request and scheduling operations for Step 17.4 are documented
 test("all Step 17.5 work execution and attachment routes are documented exactly", () => {
   const actual = getOperations()
     .map(operationKey)
-    .filter((key) => !step176Operations.includes(key) && !reviewOperations.includes(key))
+    .filter(
+      (key) =>
+        !step176Operations.includes(key) &&
+        !reviewOperations.includes(key) &&
+        !addressOperations.includes(key) &&
+        !auditOperations.includes(key) &&
+        !notificationOperations.includes(key) &&
+        !reportOperations.includes(key),
+    )
     .sort();
   assert.equal(actual.length, 71);
   assert.deepEqual(
@@ -458,7 +526,7 @@ test("all Step 17.5 work execution and attachment routes are documented exactly"
 
 test("Step 18 review routes are documented with the existing API operations", () => {
   const actual = getOperations().map(operationKey).sort();
-  assert.equal(actual.length, 91);
+  assert.equal(actual.length, 116);
   assert.deepEqual(
     actual.filter((key) => step176Operations.includes(key)),
     [...step176Operations].sort(),
@@ -467,6 +535,159 @@ test("Step 18 review routes are documented with the existing API operations", ()
     actual.filter((key) => reviewOperations.includes(key)),
     [...reviewOperations].sort(),
   );
+  assert.deepEqual(
+    actual.filter((key) => addressOperations.includes(key)),
+    [...addressOperations].sort(),
+  );
+  assert.deepEqual(
+    actual.filter((key) => auditOperations.includes(key)),
+    [...auditOperations].sort(),
+  );
+  assert.deepEqual(
+    actual.filter((key) => notificationOperations.includes(key)),
+    [...notificationOperations].sort(),
+  );
+  assert.deepEqual(
+    actual.filter((key) => reportOperations.includes(key)),
+    [...reportOperations].sort(),
+  );
+});
+
+test("notification operations document schemas, referenced parameters, roles, and errors", () => {
+  const schemas = openApiDocument.components.schemas;
+  const responses = openApiDocument.components.responses;
+  const paths = openApiDocument.paths;
+
+  assert.equal(schemas.Notification.properties.id.format, "uuid");
+  assert.equal(schemas.Notification.properties.userId.format, "uuid");
+  assert.equal(schemas.Notification.additionalProperties, false);
+  assert.equal(schemas.CreateAdminNotificationRequest.additionalProperties, false);
+  assert.deepEqual(schemas.CreateAdminNotificationRequest.required, ["userId", "title", "body"]);
+
+  const listData = schemas.NotificationListSuccessBody.properties.data;
+  assert.deepEqual(listData.required.sort(), ["items", "pagination"]);
+  assert.deepEqual(listData.properties.items.items, schemas.Notification);
+  assert.equal(
+    responses.NotificationListSuccess.content["application/json"].schema.$ref,
+    "#/components/schemas/NotificationListSuccessBody",
+  );
+
+  for (const op of [
+    paths["/api/v1/notifications"].get,
+    paths["/api/v1/notifications/read-all"].patch,
+    paths["/api/v1/notifications/{notificationId}"].get,
+    paths["/api/v1/notifications/{notificationId}/read"].patch,
+    paths["/api/v1/notifications/{notificationId}"].delete,
+  ]) {
+    assert.deepEqual(op.security, [{ BearerAccessToken: [] }]);
+    assert.deepEqual(op["x-required-roles"], ["CUSTOMER", "TECHNICIAN", "ADMIN"]);
+    assert.ok(op.responses["401"]);
+    assert.ok(op.responses["403"]);
+    assert.ok(op.responses["500"]);
+  }
+
+  for (const op of [
+    paths["/api/v1/admin/notifications"].get,
+    paths["/api/v1/admin/notifications"].post,
+    paths["/api/v1/admin/notifications/{notificationId}"].get,
+    paths["/api/v1/admin/notifications/{notificationId}"].delete,
+  ]) {
+    assert.deepEqual(op.security, [{ BearerAccessToken: [] }]);
+    assert.deepEqual(op["x-required-roles"], ["ADMIN"]);
+    assert.ok(op.responses["400"]);
+    assert.ok(op.responses["401"]);
+    assert.ok(op.responses["403"]);
+    assert.ok(op.responses["500"]);
+  }
+  assert.equal(
+    paths["/api/v1/admin/notifications"].post.responses["409"].$ref,
+    "#/components/responses/Conflict",
+  );
+});
+
+test("audit log operations document paginated schema, referenced parameters, roles, and errors", () => {
+  const schemas = openApiDocument.components.schemas;
+  const responses = openApiDocument.components.responses;
+  const paths = openApiDocument.paths;
+
+  assert.equal(schemas.AuditLog.properties.id.format, "uuid");
+  assert.equal(schemas.AuditLog.properties.actorId.format, "uuid");
+  assert.equal(schemas.AuditLog.additionalProperties, false);
+
+  assert.equal(
+    responses.AuditLogListSuccess.content["application/json"].schema.$ref,
+    "#/components/schemas/AuditLogListSuccessBody",
+  );
+  const listData = schemas.AuditLogListSuccessBody.properties.data;
+  assert.deepEqual(listData.required.sort(), ["items", "pagination"]);
+  assert.deepEqual(listData.properties.items.items, schemas.AuditLog);
+  assert.deepEqual(listData.properties.pagination.required.sort(), [
+    "page",
+    "pageSize",
+    "totalItems",
+    "totalPages",
+  ]);
+
+  const list = paths["/api/v1/admin/audit-logs"].get;
+  const item = paths["/api/v1/admin/audit-logs/{auditLogId}"].get;
+  for (const operation of [list, item]) {
+    assert.deepEqual(operation.security, [{ BearerAccessToken: [] }]);
+    assert.deepEqual(operation["x-required-roles"], ["ADMIN"]);
+    assert.ok(operation.responses["400"]);
+    assert.ok(operation.responses["401"]);
+    assert.ok(operation.responses["403"]);
+    assert.ok(operation.responses["500"]);
+  }
+  assert.equal(list.responses["200"].$ref, "#/components/responses/AuditLogListSuccess");
+  assert.equal(item.responses["200"].$ref, "#/components/responses/AuditLogSuccess");
+  assert.equal(item.responses["404"].$ref, "#/components/responses/NotFound");
+
+  const listParamRefs = list.parameters.map((parameter) => parameter.$ref);
+  for (const ref of [
+    "#/components/parameters/PageQueryParameter",
+    "#/components/parameters/PageSizeQueryParameter",
+    "#/components/parameters/AuditLogActorIdQueryParameter",
+    "#/components/parameters/AuditLogActionQueryParameter",
+    "#/components/parameters/AuditLogEntityTypeQueryParameter",
+    "#/components/parameters/AuditLogEntityIdQueryParameter",
+    "#/components/parameters/AuditLogStartDateQueryParameter",
+    "#/components/parameters/AuditLogEndDateQueryParameter",
+    "#/components/parameters/AuditLogSortByQueryParameter",
+    "#/components/parameters/DescendingSortOrderQueryParameter",
+  ]) {
+    assert.ok(listParamRefs.includes(ref), `Missing audit list parameter ${ref}`);
+  }
+  assert.deepEqual(item.parameters, [{ $ref: "#/components/parameters/AuditLogIdPathParameter" }]);
+});
+
+test("customer address operations document strict schemas, roles, and error responses", () => {
+  const schemas = openApiDocument.components.schemas;
+  const paths = openApiDocument.paths;
+  assert.deepEqual(schemas.CreateCustomerAddressRequest.required, ["line1", "city", "countryCode"]);
+  assert.equal(schemas.CreateCustomerAddressRequest.additionalProperties, false);
+  assert.equal(schemas.UpdateCustomerAddressRequest.additionalProperties, false);
+  assert.equal(schemas.CustomerAddress.properties.id.format, "uuid");
+  assert.equal(schemas.CustomerAddress.properties.customerId, undefined);
+  assert.equal(schemas.CustomerAddress.properties.deletedAt, undefined);
+
+  const collection = paths["/api/v1/customers/me/addresses"];
+  const item = paths["/api/v1/customers/me/addresses/{addressId}"];
+  for (const operation of [collection.post, collection.get, item.get, item.patch, item.delete]) {
+    assert.deepEqual(operation.security, [{ BearerAccessToken: [] }]);
+    assert.deepEqual(operation["x-required-roles"], ["CUSTOMER"]);
+    assert.ok(operation.responses["400"] || operation.responses["401"]);
+    assert.ok(operation.responses["500"]);
+  }
+  assert.equal(
+    collection.post.responses["201"].$ref,
+    "#/components/responses/CustomerAddressCreated",
+  );
+  assert.equal(collection.post.responses["409"].$ref, "#/components/responses/Conflict");
+  assert.equal(
+    item.get.parameters[0].$ref,
+    "#/components/parameters/CustomerAddressIdPathParameter",
+  );
+  assert.equal(item.patch.responses["409"].$ref, "#/components/responses/Conflict");
 });
 
 test("security requirements and role metadata match route middleware", () => {

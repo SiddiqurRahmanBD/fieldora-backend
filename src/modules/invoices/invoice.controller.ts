@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminInvoiceListQuerySchema,
   customerInvoiceListQuerySchema,
@@ -43,7 +44,7 @@ export function createGenerateInvoiceController(validation: GenerateValidation):
     sendCreated(
       response,
       "Draft invoice generated.",
-      await invoiceService.generate(params.workOrderId, body),
+      await invoiceService.generate(params.workOrderId, body, extractAuditContext(request)),
     );
   };
 }
@@ -76,14 +77,22 @@ export function createUpdateDraftInvoiceController(validation: UpdateValidation)
 export function createFinalizeInvoiceController(validation: EmptyValidation): RequestHandler {
   return async (request, response) => {
     const { invoiceId } = validation.getData(request).params;
-    sendSuccess(response, "Invoice finalized.", await invoiceService.finalize(invoiceId));
+    sendSuccess(
+      response,
+      "Invoice finalized.",
+      await invoiceService.finalize(invoiceId, extractAuditContext(request)),
+    );
   };
 }
 
 export function createCancelInvoiceController(validation: EmptyValidation): RequestHandler {
   return async (request, response) => {
     const { invoiceId } = validation.getData(request).params;
-    sendSuccess(response, "Invoice cancelled.", await invoiceService.cancel(invoiceId));
+    sendSuccess(
+      response,
+      "Invoice cancelled.",
+      await invoiceService.cancel(invoiceId, extractAuditContext(request)),
+    );
   };
 }
 

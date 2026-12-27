@@ -7,6 +7,18 @@ import {
 import type { z } from "zod";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import {
+  type AuditContext,
+  type AuditLogClient,
+  type AuditLogWriter,
+  auditService,
+} from "../audit/audit.service.js";
+import {
+  type NotificationClient,
+  type NotificationWriter,
+  notificationService,
+  resolveWorkOrderCustomerUserId,
+} from "../notifications/notification.service.js";
 import type {
   adminWorkOrderExecutionQuerySchema,
   serviceReportSchema,
@@ -24,7 +36,9 @@ type WorkExecutionPrisma = Pick<
   | "workOrderAttachment"
   | "workOrderStatusHistory"
   | "$transaction"
->;
+> &
+  AuditLogClient &
+  NotificationClient;
 type TechnicianListQuery = z.output<typeof technicianWorkOrderQuerySchema>;
 type AdminListQuery = z.output<typeof adminWorkOrderExecutionQuerySchema>;
 type ProgressInput = z.output<typeof workProgressSchema>;
@@ -32,6 +46,8 @@ type ReportInput = z.output<typeof serviceReportSchema>;
 
 export interface WorkExecutionDependencies {
   getPrismaClient: () => WorkExecutionPrisma;
+  auditLogger?: AuditLogWriter;
+  notificationWriter?: NotificationWriter;
 }
 
 const readableAssignmentStatuses = ["ACCEPTED", "COMPLETED"] as const;
@@ -434,10 +450,11 @@ export function createWorkExecutionService(dependencies: WorkExecutionDependenci
         return { workOrderId, status: workOrder.status, arrived: true };
       });
     },
-    async start(userId: string, workOrderId: string) {
+    async start(userId: string, workOrderId: string, auditContext?: AuditContext) {
+      const auditLogger = dependencies.auditLogger ?? auditService;
       const prisma = dependencies.getPrismaClient();
       const technicianProfileId = await technicianProfileIdForUser(prisma, userId);
-      return withSerializableRetry(prisma, async (transaction) => {
+      const outcome = await withSerializableRetry(prisma, async (transaction) => {
         const workOrder = await requireOwnedWorkOrder(
           transaction,
           workOrderId,
@@ -507,8 +524,30 @@ export function createWorkExecutionService(dependencies: WorkExecutionDependenci
           },
           select: { id: true },
         });
-        return { workOrderId, status: "IN_PROGRESS", startedAt: now };
+        return {
+          result: { workOrderId, status: "IN_PROGRESS", startedAt: now },
+          assignmentId: assignment.id,
+          appointmentId: appointment.id,
+        };
       });
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? userId,
+          action: "WORK_ORDER_STARTED",
+          entityType: "WorkOrder",
+          entityId: workOrderId,
+          metadata: {
+            previousStatus: "SCHEDULED",
+            newStatus: "IN_PROGRESS",
+            assignmentId: outcome.assignmentId,
+            appointmentId: outcome.appointmentId,
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      return outcome.result;
     },
     async updateProgress(userId: string, workOrderId: string, input: ProgressInput) {
       const prisma = dependencies.getPrismaClient();
@@ -613,10 +652,12 @@ export function createWorkExecutionService(dependencies: WorkExecutionDependenci
         });
       });
     },
-    async complete(userId: string, workOrderId: string) {
+    async complete(userId: string, workOrderId: string, auditContext?: AuditContext) {
+      const auditLogger = dependencies.auditLogger ?? auditService;
+      const notificationWriter = dependencies.notificationWriter ?? notificationService;
       const prisma = dependencies.getPrismaClient();
       const technicianProfileId = await technicianProfileIdForUser(prisma, userId);
-      return withSerializableRetry(prisma, async (transaction) => {
+      const outcome = await withSerializableRetry(prisma, async (transaction) => {
         const workOrder = await requireOwnedWorkOrder(
           transaction,
           workOrderId,
@@ -684,8 +725,46 @@ export function createWorkExecutionService(dependencies: WorkExecutionDependenci
           },
           select: { id: true },
         });
-        return { workOrderId, status: "COMPLETED", completedAt: now };
+        return {
+          result: { workOrderId, status: "COMPLETED", completedAt: now },
+          assignmentId: assignment.id,
+          appointmentId: appointment.id,
+          reportId: report.id,
+        };
       });
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? userId,
+          action: "WORK_ORDER_COMPLETED",
+          entityType: "WorkOrder",
+          entityId: workOrderId,
+          metadata: {
+            previousStatus: "IN_PROGRESS",
+            newStatus: "COMPLETED",
+            assignmentId: outcome.assignmentId,
+            appointmentId: outcome.appointmentId,
+            reportId: outcome.reportId,
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      const customerUserId = await resolveWorkOrderCustomerUserId(prisma, workOrderId);
+      if (customerUserId) {
+        await notificationWriter.notify(
+          {
+            userId: customerUserId,
+            type: "WORK_ORDER",
+            title: "Work order completed",
+            body: "Your scheduled work order has been completed.",
+            eventKey: `WORK_ORDER_COMPLETED:${workOrderId}`,
+            data: { workOrderId, reportId: outcome.reportId },
+          },
+          prisma,
+        );
+      }
+      return outcome.result;
     },
     async listReportsMine(userId: string, workOrderId: string) {
       const prisma = dependencies.getPrismaClient();

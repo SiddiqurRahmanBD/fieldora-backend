@@ -6,6 +6,18 @@ import { env } from "../../config/env.js";
 import { logger } from "../../lib/logger.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import {
+  type AuditContext,
+  type AuditLogClient,
+  type AuditLogWriter,
+  auditService,
+} from "../audit/audit.service.js";
+import {
+  type NotificationClient,
+  type NotificationWriter,
+  notificationService,
+  resolveCustomerUserId,
+} from "../notifications/notification.service.js";
 import type {
   adminPaymentListQuerySchema,
   customerPaymentListQuerySchema,
@@ -14,7 +26,9 @@ import type {
 type PaymentPrisma = Pick<
   PrismaClient,
   "customerProfile" | "invoice" | "payment" | "paymentEvent" | "$transaction"
->;
+> &
+  AuditLogClient &
+  NotificationClient;
 type AdminPaymentQuery = z.output<typeof adminPaymentListQuerySchema>;
 type CustomerPaymentQuery = z.output<typeof customerPaymentListQuerySchema>;
 
@@ -39,6 +53,8 @@ export interface PaymentServiceDependencies {
     successUrl: string | undefined;
     cancelUrl: string | undefined;
   };
+  auditLogger?: AuditLogWriter;
+  notificationWriter?: NotificationWriter;
 }
 
 const paymentSelect = {
@@ -306,8 +322,10 @@ function resolveOutcome(event: Stripe.Event): {
 }
 
 export function createPaymentService(dependencies: PaymentServiceDependencies) {
+  const auditLogger = dependencies.auditLogger ?? auditService;
+  const notificationWriter = dependencies.notificationWriter ?? notificationService;
   return {
-    async createCheckout(userId: string, invoiceId: string) {
+    async createCheckout(userId: string, invoiceId: string, auditContext?: AuditContext) {
       const prisma = dependencies.getPrismaClient();
       const profile = await prisma.customerProfile.findUnique({
         where: { userId },
@@ -449,7 +467,10 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
             .checkout.sessions.retrieve(checkout.sessionId);
         } catch (error) {
           logger.error(
-            { paymentId: payment.id, err: error },
+            {
+              paymentId: payment.id,
+              errorType: error instanceof Error ? error.name : typeof error,
+            },
             "Stripe Checkout session retrieval failed",
           );
           throw appError(
@@ -460,7 +481,7 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
         }
         validateExistingSession(session, payment, invoiceId, checkout.sessionId);
         if (session.status === "expired") {
-          await prisma.payment.updateMany({
+          const expired = await prisma.payment.updateMany({
             where: {
               id: payment.id,
               status: { in: activeStatuses },
@@ -468,6 +489,26 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
             },
             data: { status: "CANCELLED" },
           });
+          if (expired.count === 1) {
+            await auditLogger.log(
+              {
+                actorId: auditContext?.actorId ?? userId,
+                action: "PAYMENT_CHECKOUT_EXPIRED",
+                entityType: "Payment",
+                entityId: payment.id,
+                metadata: {
+                  invoiceId,
+                  provider: "STRIPE",
+                  status: "CANCELLED",
+                  amount: payment.amount.toFixed(2),
+                  currency: payment.currency,
+                },
+                requestId: auditContext?.requestId ?? null,
+                ipAddress: auditContext?.ipAddress ?? null,
+              },
+              prisma,
+            );
+          }
           const persisted = await prisma.payment.findUnique({
             where: { id: payment.id },
             select: { status: true },
@@ -530,7 +571,10 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
         );
       } catch (error) {
         logger.error(
-          { paymentId: payment.id, err: error },
+          {
+            paymentId: payment.id,
+            errorType: error instanceof Error ? error.name : typeof error,
+          },
           "Stripe Checkout session creation failed",
         );
         throw appError(
@@ -581,6 +625,24 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
           "CHECKOUT_URL_UNAVAILABLE",
         );
       }
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? userId,
+          action: "PAYMENT_CHECKOUT_CREATED",
+          entityType: "Payment",
+          entityId: payment.id,
+          metadata: {
+            invoiceId,
+            provider: "STRIPE",
+            status: finalStatus,
+            amount: payment.amount.toFixed(2),
+            currency: payment.currency,
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
       return {
         paymentId: payment.id,
         status: finalStatus,
@@ -668,7 +730,7 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
       if (!payment) throw appError("Payment was not found.", 404, "PAYMENT_NOT_FOUND");
       return serializePayment(payment);
     },
-    async processWebhookEvent(event: Stripe.Event) {
+    async processWebhookEvent(event: Stripe.Event, auditContext?: AuditContext) {
       const outcome = resolveOutcome(event);
       if (outcome.outcome === "IGNORE") return { received: true, ignored: true };
       if (!outcome.paymentId || !outcome.invoiceId) {
@@ -685,6 +747,7 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
             select: {
               id: true,
               invoiceId: true,
+              customerProfileId: true,
               amount: true,
               currency: true,
               status: true,
@@ -698,6 +761,7 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
               select: {
                 id: true,
                 invoiceId: true,
+                customerProfileId: true,
                 amount: true,
                 currency: true,
                 status: true,
@@ -711,6 +775,7 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
                 select: {
                   id: true,
                   invoiceId: true,
+                  customerProfileId: true,
                   amount: true,
                   currency: true,
                   status: true,
@@ -797,7 +862,7 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
         );
       }
       try {
-        await serializable(prisma, async (transaction) => {
+        const auditTransition = await serializable(prisma, async (transaction) => {
           await transaction.paymentEvent.create({
             data: {
               paymentId: payment.id,
@@ -814,8 +879,8 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
           });
           if (!current) throw appError("Payment was not found.", 404, "PAYMENT_NOT_FOUND");
           if (outcome.outcome === "SUCCEEDED") {
-            if (current.status === "SUCCEEDED") return;
-            if (!isActiveStatus(current.status)) return;
+            if (current.status === "SUCCEEDED") return null;
+            if (!isActiveStatus(current.status)) return null;
             const invoice = await transaction.invoice.findUnique({
               where: { id: current.invoiceId },
               select: { total: true, paidAmount: true, status: true },
@@ -871,7 +936,12 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
                 "PAYMENT_WRITE_CONFLICT",
               );
             }
-            return;
+            return {
+              action: "PAYMENT_SUCCEEDED" as const,
+              previousStatus: current.status,
+              newStatus: "SUCCEEDED" as const,
+              invoiceStatus,
+            };
           }
           if (outcome.outcome === "PROCESSING") {
             if (current.status === "PENDING") {
@@ -887,18 +957,87 @@ export function createPaymentService(dependencies: PaymentServiceDependencies) {
                     : {}),
                 },
               });
+              return {
+                action: "PAYMENT_PROCESSING" as const,
+                previousStatus: current.status,
+                newStatus: "PROCESSING" as const,
+              };
             }
-            return;
+            return null;
           }
-          if (outcome.outcome !== "FAILED" && outcome.outcome !== "CANCELLED") return;
+          if (outcome.outcome !== "FAILED" && outcome.outcome !== "CANCELLED") return null;
           const nextStatus = outcome.outcome;
           if (isActiveStatus(current.status)) {
             await transaction.payment.updateMany({
               where: { id: current.id, status: { in: activeStatuses } },
               data: { status: nextStatus },
             });
+            return {
+              action:
+                nextStatus === "FAILED"
+                  ? ("PAYMENT_FAILED" as const)
+                  : ("PAYMENT_CANCELLED" as const),
+              previousStatus: current.status,
+              newStatus: nextStatus,
+            };
           }
+          return null;
         });
+        if (auditTransition) {
+          await auditLogger.log(
+            {
+              actorId: auditContext?.actorId ?? null,
+              action: auditTransition.action,
+              entityType: "Payment",
+              entityId: payment.id,
+              metadata: {
+                invoiceId: payment.invoiceId,
+                provider: "STRIPE",
+                eventType: event.type,
+                previousStatus: auditTransition.previousStatus,
+                newStatus: auditTransition.newStatus,
+                ...("invoiceStatus" in auditTransition
+                  ? { invoiceStatus: auditTransition.invoiceStatus }
+                  : {}),
+                amount: payment.amount.toFixed(2),
+                currency: payment.currency,
+              },
+              requestId: auditContext?.requestId ?? null,
+              ipAddress: auditContext?.ipAddress ?? null,
+            },
+            prisma,
+          );
+          if (
+            auditTransition.action === "PAYMENT_SUCCEEDED" ||
+            auditTransition.action === "PAYMENT_FAILED"
+          ) {
+            const customerUserId = await resolveCustomerUserId(prisma, payment.customerProfileId);
+            if (customerUserId) {
+              const succeeded = auditTransition.action === "PAYMENT_SUCCEEDED";
+              await notificationWriter.notify(
+                {
+                  userId: customerUserId,
+                  type: "PAYMENT",
+                  title: succeeded ? "Payment succeeded" : "Payment failed",
+                  body: succeeded
+                    ? `Your payment of ${payment.currency} ${payment.amount.toFixed(2)} succeeded.`
+                    : `Your payment of ${payment.currency} ${payment.amount.toFixed(2)} could not be completed.`,
+                  eventKey: `${auditTransition.action}:${payment.id}`,
+                  data: {
+                    paymentId: payment.id,
+                    invoiceId: payment.invoiceId,
+                    ...("invoiceStatus" in auditTransition
+                      ? { invoiceStatus: auditTransition.invoiceStatus }
+                      : {}),
+                    amount: payment.amount.toFixed(2),
+                    currency: payment.currency,
+                  },
+                },
+                prisma,
+              );
+            }
+          }
+        }
         return { received: true, duplicate: false };
       } catch (error) {
         if (isPrismaCode(error, "P2002")) {

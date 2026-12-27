@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { validateEnvironmentConfiguration } from "../dist/config/env.js";
 import {
@@ -16,6 +17,36 @@ import {
 } from "../dist/middleware/rate-limit.js";
 
 const TEST_HMAC_SECRET = Buffer.alloc(32, 7).toString("base64url");
+
+test("the checked-in environment example validates unchanged for local development", async () => {
+  const example = await readFile(new URL("../.env.example", import.meta.url), "utf8");
+  const input = Object.fromEntries(
+    example
+      .split(/\r?\n/)
+      .filter((line) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line))
+      .map((line) => {
+        const separator = line.indexOf("=");
+        return [line.slice(0, separator), line.slice(separator + 1)];
+      }),
+  );
+
+  const configuration = validateEnvironmentConfiguration(input);
+  assert.equal(configuration.NODE_ENV, "development");
+  assert.equal(configuration.DATABASE_URL, undefined);
+  assert.equal(configuration.JWT_ACCESS_SECRET, undefined);
+  assert.equal(configuration.JWT_REFRESH_SECRET, undefined);
+  assert.equal(configuration.GOOGLE_CLIENT_ID, undefined);
+  assert.equal(configuration.STRIPE_SECRET_KEY, undefined);
+  assert.equal(configuration.STRIPE_WEBHOOK_SECRET, undefined);
+  assert.equal(configuration.STRIPE_SUCCESS_URL, undefined);
+  assert.equal(configuration.STRIPE_CANCEL_URL, undefined);
+  assert.equal(configuration.CLOUDINARY_CLOUD_NAME, undefined);
+  assert.equal(configuration.CLOUDINARY_API_KEY, undefined);
+  assert.equal(configuration.CLOUDINARY_API_SECRET, undefined);
+  assert.equal(configuration.UPSTASH_REDIS_REST_URL, undefined);
+  assert.equal(configuration.UPSTASH_REDIS_REST_TOKEN, undefined);
+  assert.equal(configuration.RATE_LIMIT_HMAC_SECRET, undefined);
+});
 
 function request(overrides = {}) {
   return {

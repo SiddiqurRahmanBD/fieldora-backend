@@ -3,6 +3,18 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import {
+  type AuditContext,
+  type AuditLogClient,
+  type AuditLogWriter,
+  auditService,
+} from "../audit/audit.service.js";
+import {
+  type NotificationClient,
+  type NotificationWriter,
+  notificationService,
+  resolveCustomerUserId,
+} from "../notifications/notification.service.js";
 import type {
   adminInvoiceListQuerySchema,
   customerInvoiceListQuerySchema,
@@ -13,7 +25,9 @@ import type {
 type InvoicePrisma = Pick<
   PrismaClient,
   "customerProfile" | "workOrder" | "invoice" | "invoiceLine" | "$transaction"
->;
+> &
+  AuditLogClient &
+  NotificationClient;
 type GenerateInvoiceInput = z.output<typeof generateInvoiceSchema>;
 type DraftInvoiceUpdate = z.output<typeof updateDraftInvoiceSchema>;
 type AdminInvoiceQuery = z.output<typeof adminInvoiceListQuerySchema>;
@@ -22,6 +36,8 @@ type LineInput = { description: string; quantity: string; unitPrice: string };
 
 export interface InvoiceServiceDependencies {
   getPrismaClient: () => InvoicePrisma;
+  auditLogger?: AuditLogWriter;
+  notificationWriter?: NotificationWriter;
 }
 
 const invoiceLineSelect = {
@@ -216,8 +232,10 @@ async function ownedInvoice(
 }
 
 export function createInvoiceService(dependencies: InvoiceServiceDependencies) {
+  const auditLogger = dependencies.auditLogger ?? auditService;
+  const notificationWriter = dependencies.notificationWriter ?? notificationService;
   return {
-    async generate(workOrderId: string, input: GenerateInvoiceInput) {
+    async generate(workOrderId: string, input: GenerateInvoiceInput, auditContext?: AuditContext) {
       const prisma = dependencies.getPrismaClient();
       try {
         const result = await serializable(prisma, async (transaction) => {
@@ -295,6 +313,45 @@ export function createInvoiceService(dependencies: InvoiceServiceDependencies) {
           });
           return serializeInvoice(invoice);
         });
+        await auditLogger.log(
+          {
+            actorId: auditContext?.actorId ?? null,
+            action: "INVOICE_CREATED",
+            entityType: "Invoice",
+            entityId: result.id,
+            metadata: {
+              workOrderId,
+              invoiceNumber: result.invoiceNumber,
+              status: result.status,
+              total: result.total,
+              currency: result.currency,
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        const customerUserId =
+          result.customer?.user?.id ??
+          (await resolveCustomerUserId(prisma, result.customerProfileId));
+        if (customerUserId) {
+          await notificationWriter.notify(
+            {
+              userId: customerUserId,
+              type: "INVOICE",
+              title: "Invoice created",
+              body: `Draft invoice ${result.invoiceNumber} has been created for your completed work order.`,
+              eventKey: `INVOICE_CREATED:${result.id}`,
+              data: {
+                invoiceId: result.id,
+                workOrderId,
+                invoiceNumber: result.invoiceNumber,
+                status: result.status,
+              },
+            },
+            prisma,
+          );
+        }
         return result;
       } catch (error) {
         if (isPrismaCode(error, "P2002")) {
@@ -398,9 +455,9 @@ export function createInvoiceService(dependencies: InvoiceServiceDependencies) {
         return serializeInvoice(updated);
       });
     },
-    async finalize(invoiceId: string) {
+    async finalize(invoiceId: string, auditContext?: AuditContext) {
       const prisma = dependencies.getPrismaClient();
-      return serializable(prisma, async (transaction) => {
+      const finalized = await serializable(prisma, async (transaction) => {
         const changed = await transaction.invoice.updateMany({
           where: { id: invoiceId, status: "DRAFT" },
           data: { status: "UNPAID", issuedAt: new Date() },
@@ -413,17 +470,57 @@ export function createInvoiceService(dependencies: InvoiceServiceDependencies) {
           if (!invoice) throw notFound("invoice");
           throw conflict("Only draft invoices can be finalized.", "INVOICE_NOT_FINALIZABLE");
         }
-        const finalized = await transaction.invoice.findUnique({
+        const invoice = await transaction.invoice.findUnique({
           where: { id: invoiceId },
           select: invoiceSelect,
         });
-        if (!finalized) throw notFound("invoice");
-        return serializeInvoice(finalized);
+        if (!invoice) throw notFound("invoice");
+        return serializeInvoice(invoice);
       });
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? null,
+          action: "INVOICE_FINALIZED",
+          entityType: "Invoice",
+          entityId: finalized.id,
+          metadata: {
+            invoiceNumber: finalized.invoiceNumber,
+            previousStatus: "DRAFT",
+            newStatus: "UNPAID",
+            total: finalized.total,
+            currency: finalized.currency,
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      const finalizedCustomerUserId =
+        finalized.customer?.user?.id ??
+        (await resolveCustomerUserId(prisma, finalized.customerProfileId));
+      if (finalizedCustomerUserId) {
+        await notificationWriter.notify(
+          {
+            userId: finalizedCustomerUserId,
+            type: "INVOICE",
+            title: "Invoice finalized",
+            body: `Invoice ${finalized.invoiceNumber} for ${finalized.currency} ${finalized.total} is ready for payment.`,
+            eventKey: `INVOICE_FINALIZED:${finalized.id}`,
+            data: {
+              invoiceId: finalized.id,
+              invoiceNumber: finalized.invoiceNumber,
+              total: finalized.total,
+              currency: finalized.currency,
+            },
+          },
+          prisma,
+        );
+      }
+      return finalized;
     },
-    async cancel(invoiceId: string) {
+    async cancel(invoiceId: string, auditContext?: AuditContext) {
       const prisma = dependencies.getPrismaClient();
-      return serializable(prisma, async (transaction) => {
+      const { cancelled, previousStatus } = await serializable(prisma, async (transaction) => {
         const invoice = await transaction.invoice.findUnique({
           where: { id: invoiceId },
           select: {
@@ -467,13 +564,30 @@ export function createInvoiceService(dependencies: InvoiceServiceDependencies) {
         if (changed.count !== 1) {
           throw conflict("The invoice changed concurrently.", "INVOICE_WRITE_CONFLICT");
         }
-        const cancelled = await transaction.invoice.findUnique({
+        const updated = await transaction.invoice.findUnique({
           where: { id: invoiceId },
           select: invoiceSelect,
         });
-        if (!cancelled) throw notFound("invoice");
-        return serializeInvoice(cancelled);
+        if (!updated) throw notFound("invoice");
+        return { cancelled: serializeInvoice(updated), previousStatus: invoice.status };
       });
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? null,
+          action: "INVOICE_CANCELLED",
+          entityType: "Invoice",
+          entityId: cancelled.id,
+          metadata: {
+            invoiceNumber: cancelled.invoiceNumber,
+            previousStatus,
+            newStatus: "CANCELLED",
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      return cancelled;
     },
     async listMine(userId: string, query: CustomerInvoiceQuery) {
       const prisma = dependencies.getPrismaClient();

@@ -44,6 +44,26 @@ export const customerProfileSchema = z
   })
   .strict();
 
+export const customerAddressSchema = z
+  .object({
+    id: z.string().uuid(),
+    label: nullableStringSchema,
+    line1: z.string(),
+    line2: nullableStringSchema,
+    city: z.string(),
+    region: nullableStringSchema,
+    postalCode: nullableStringSchema,
+    countryCode: z.string().length(2),
+    latitude: z.string().nullable(),
+    longitude: z.string().nullable(),
+    isDefault: z.boolean(),
+    createdAt: dateTimeSchema,
+    updatedAt: dateTimeSchema,
+  })
+  .strict();
+
+export const deletedCustomerAddressSchema = z.object({ id: z.string().uuid() }).strict();
+
 export const technicianProfileSchema = z
   .object({
     id: z.string().uuid(),
@@ -658,6 +678,323 @@ export const reviewSchema = z
     isPublished: z.boolean(),
     createdAt: dateTimeSchema,
     updatedAt: dateTimeSchema,
+  })
+  .strict();
+
+export const auditLogSchema = z
+  .object({
+    id: z.string().uuid(),
+    actorId: z.string().uuid().nullable(),
+    action: z.string(),
+    entityType: z.string(),
+    entityId: nullableStringSchema,
+    metadata: jsonValueSchema.nullable(),
+    requestId: nullableStringSchema,
+    ipAddress: nullableStringSchema,
+    createdAt: dateTimeSchema,
+  })
+  .strict();
+
+export const notificationTypeOpenApiSchema = z.enum([
+  "REQUEST",
+  "ASSIGNMENT",
+  "APPOINTMENT",
+  "WORK_ORDER",
+  "INVOICE",
+  "PAYMENT",
+  "REVIEW",
+  "SYSTEM",
+]);
+
+export const notificationSchema = z
+  .object({
+    id: z.string().uuid(),
+    userId: z.string().uuid(),
+    type: notificationTypeOpenApiSchema,
+    title: z.string(),
+    body: z.string(),
+    data: jsonValueSchema.nullable(),
+    readAt: dateTimeSchema.nullable(),
+    createdAt: dateTimeSchema,
+  })
+  .strict();
+
+export const markAllNotificationsReadSchema = z
+  .object({ updatedCount: z.number().int().min(0) })
+  .strict();
+
+export const deletedNotificationSchema = z.object({ id: z.string().uuid() }).strict();
+
+const currencyTotalSchema = z
+  .object({
+    currency: isoCurrencySchema,
+    amount: z.string(),
+    paymentCount: z.number().int().min(0),
+  })
+  .strict();
+
+export const adminOverviewReportSchema = z
+  .object({
+    totalCustomers: z.number().int().min(0),
+    totalTechnicians: z.number().int().min(0),
+    serviceRequests: z
+      .object({
+        total: z.number().int().min(0),
+        pending: z.number().int().min(0),
+        approved: z.number().int().min(0),
+        rejected: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    workOrders: z
+      .object({
+        total: z.number().int().min(0),
+        active: z.number().int().min(0),
+        completed: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    totalAppointments: z.number().int().min(0),
+    invoices: z
+      .object({
+        total: z.number().int().min(0),
+        pending: z.number().int().min(0),
+        partiallyPaid: z.number().int().min(0),
+        paid: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    payments: z
+      .object({
+        total: z.number().int().min(0),
+        pending: z.number().int().min(0),
+        succeeded: z.number().int().min(0),
+        failed: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+        refunded: z.number().int().min(0),
+      })
+      .strict(),
+    revenueByCurrency: z.array(currencyTotalSchema),
+  })
+  .strict();
+
+export const revenueReportSchema = z
+  .object({
+    groupBy: z.enum(["day", "week", "month", "year"]),
+    totalsByCurrency: z.array(currencyTotalSchema),
+    series: z.array(
+      z
+        .object({
+          period: z.string(),
+          currency: isoCurrencySchema,
+          amount: z.string(),
+          paymentCount: z.number().int().min(0),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+export const serviceAnalyticsReportSchema = z
+  .object({
+    statusDistribution: z
+      .object({
+        REQUESTED: z.number().int().min(0),
+        APPROVED: z.number().int().min(0),
+        REJECTED: z.number().int().min(0),
+        CANCELLED: z.number().int().min(0),
+      })
+      .strict(),
+    completedServices: z.number().int().min(0),
+    cancelledServices: z.number().int().min(0),
+    items: z.array(
+      z
+        .object({
+          serviceId: z.string().uuid(),
+          serviceName: z.string(),
+          slug: z.string(),
+          requestCount: z.number().int().min(0),
+          completedCount: z.number().int().min(0),
+          cancelledCount: z.number().int().min(0),
+        })
+        .strict(),
+    ),
+    page: z.number().int().min(1),
+    pageSize: z.number().int().min(1),
+    totalItems: z.number().int().min(0),
+  })
+  .strict();
+
+export const technicianAnalyticsReportSchema = z
+  .object({
+    items: z.array(
+      z
+        .object({
+          technicianProfileId: z.string().uuid(),
+          userId: z.string().uuid(),
+          name: z.string(),
+          isAvailable: z.boolean(),
+          activeAssignments: z.number().int().min(0),
+          completedWorkOrders: z.number().int().min(0),
+          declinedAssignments: z.number().int().min(0),
+          appointments: z
+            .object({
+              total: z.number().int().min(0),
+              scheduled: z.number().int().min(0),
+              inProgress: z.number().int().min(0),
+              completed: z.number().int().min(0),
+              cancelled: z.number().int().min(0),
+            })
+            .strict(),
+        })
+        .strict(),
+    ),
+    page: z.number().int().min(1),
+    pageSize: z.number().int().min(1),
+    totalItems: z.number().int().min(0),
+  })
+  .strict();
+
+export const customerAnalyticsReportSchema = z
+  .object({
+    groupBy: z.enum(["day", "week", "month", "year"]),
+    totalCustomers: z.number().int().min(0),
+    registrationTrends: z.array(
+      z.object({ period: z.string(), count: z.number().int().min(0) }).strict(),
+    ),
+    items: z.array(
+      z
+        .object({
+          customerProfileId: z.string().uuid(),
+          userId: z.string().uuid(),
+          name: z.string(),
+          totalRequests: z.number().int().min(0),
+          approvedRequests: z.number().int().min(0),
+          rejectedRequests: z.number().int().min(0),
+          cancelledRequests: z.number().int().min(0),
+        })
+        .strict(),
+    ),
+    page: z.number().int().min(1),
+    pageSize: z.number().int().min(1),
+    totalItems: z.number().int().min(0),
+  })
+  .strict();
+
+export const reviewAnalyticsReportSchema = z
+  .object({
+    totalReviews: z.number().int().min(0),
+    publishedReviews: z.number().int().min(0),
+    unpublishedReviews: z.number().int().min(0),
+    averageRating: z.number().min(1).max(5).nullable(),
+    ratingDistribution: z
+      .object({
+        "1": z.number().int().min(0),
+        "2": z.number().int().min(0),
+        "3": z.number().int().min(0),
+        "4": z.number().int().min(0),
+        "5": z.number().int().min(0),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const operationalAnalyticsReportSchema = z
+  .object({
+    groupBy: z.enum(["day", "week", "month", "year"]),
+    workOrderCompletionTrends: z.array(
+      z.object({ period: z.string(), completedCount: z.number().int().min(0) }).strict(),
+    ),
+    appointmentTrends: z.array(
+      z
+        .object({
+          period: z.string(),
+          total: z.number().int().min(0),
+          completed: z.number().int().min(0),
+          cancelled: z.number().int().min(0),
+        })
+        .strict(),
+    ),
+    requestDecisionTrends: z.array(
+      z
+        .object({
+          period: z.string(),
+          approved: z.number().int().min(0),
+          rejected: z.number().int().min(0),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+export const customerSummaryReportSchema = z
+  .object({
+    serviceRequests: z
+      .object({
+        total: z.number().int().min(0),
+        requested: z.number().int().min(0),
+        approved: z.number().int().min(0),
+        rejected: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    workOrders: z
+      .object({
+        total: z.number().int().min(0),
+        active: z.number().int().min(0),
+        completed: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    invoices: z
+      .object({
+        total: z.number().int().min(0),
+        unpaid: z.number().int().min(0),
+        partiallyPaid: z.number().int().min(0),
+        paid: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    totalPaidByCurrency: z.array(currencyTotalSchema),
+    reviews: z
+      .object({
+        total: z.number().int().min(0),
+        averageRating: z.number().min(1).max(5).nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const technicianSummaryReportSchema = z
+  .object({
+    isAvailable: z.boolean(),
+    assignments: z
+      .object({
+        total: z.number().int().min(0),
+        pending: z.number().int().min(0),
+        accepted: z.number().int().min(0),
+        declined: z.number().int().min(0),
+        completed: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    completedWorkOrders: z.number().int().min(0),
+    appointments: z
+      .object({
+        total: z.number().int().min(0),
+        scheduled: z.number().int().min(0),
+        inProgress: z.number().int().min(0),
+        completed: z.number().int().min(0),
+        cancelled: z.number().int().min(0),
+      })
+      .strict(),
+    workload: z
+      .object({
+        activeAssignments: z.number().int().min(0),
+        upcomingAppointments: z.number().int().min(0),
+        inProgressAppointments: z.number().int().min(0),
+      })
+      .strict(),
   })
   .strict();
 

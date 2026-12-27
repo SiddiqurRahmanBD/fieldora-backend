@@ -2,6 +2,19 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import {
+  type AuditContext,
+  type AuditLogClient,
+  type AuditLogWriter,
+  auditService,
+} from "../audit/audit.service.js";
+import {
+  type NotificationClient,
+  type NotificationWriter,
+  notificationService,
+  resolveTechnicianUserId,
+  resolveWorkOrderCustomerUserId,
+} from "../notifications/notification.service.js";
 import type {
   adminAppointmentQuerySchema,
   adminAssignmentQuerySchema,
@@ -28,7 +41,9 @@ type SchedulingPrisma = Pick<
   | "workOrder"
   | "workOrderStatusHistory"
   | "$transaction"
->;
+> &
+  AuditLogClient &
+  NotificationClient;
 type DiscoveryQuery = z.output<typeof technicianDiscoveryQuerySchema>;
 type AssignmentInput = z.output<typeof createAssignmentSchema>;
 type ReassignmentInput = z.output<typeof reassignAssignmentSchema>;
@@ -43,6 +58,8 @@ type TechnicianAvailability = z.output<typeof technicianAvailabilitySchema>;
 
 export interface SchedulingDependencies {
   getPrismaClient: () => SchedulingPrisma;
+  auditLogger?: AuditLogWriter;
+  notificationWriter?: NotificationWriter;
 }
 
 const activeAssignmentStatuses = ["PENDING", "ACCEPTED"] as const;
@@ -500,6 +517,8 @@ async function ensureNoAppointmentOverlap(
 }
 
 export function createSchedulingService(dependencies: SchedulingDependencies) {
+  const auditLogger = dependencies.auditLogger ?? auditService;
+  const notificationWriter = dependencies.notificationWriter ?? notificationService;
   return {
     async listTechnicians(query: DiscoveryQuery) {
       const where: Prisma.TechnicianProfileWhereInput = {
@@ -590,10 +609,15 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
       parseAvailabilityWindows(technician.availability);
       return { technicianProfileId: technician.id, availability: technician.availability };
     },
-    async createAssignment(workOrderId: string, adminUserId: string, input: AssignmentInput) {
+    async createAssignment(
+      workOrderId: string,
+      adminUserId: string,
+      input: AssignmentInput,
+      auditContext?: AuditContext,
+    ) {
       const prisma = dependencies.getPrismaClient();
       try {
-        return await withSerializableRetry(prisma, async (transaction) => {
+        const assignment = await withSerializableRetry(prisma, async (transaction) => {
           await requireSchedulableWorkOrder(transaction, workOrderId);
           await activeTechnician(transaction, input.technicianProfileId, true);
           const activeAssignment = await transaction.assignment.findFirst({
@@ -617,6 +641,39 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
             select: assignmentAdminSelect,
           });
         });
+        await auditLogger.log(
+          {
+            actorId: auditContext?.actorId ?? adminUserId,
+            action: "ASSIGNMENT_CREATED",
+            entityType: "Assignment",
+            entityId: assignment.id,
+            metadata: {
+              workOrderId,
+              technicianProfileId: input.technicianProfileId,
+              status: assignment.status,
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        const techUserId =
+          assignment.technician?.user?.id ??
+          (await resolveTechnicianUserId(prisma, input.technicianProfileId));
+        if (techUserId) {
+          await notificationWriter.notify(
+            {
+              userId: techUserId,
+              type: "ASSIGNMENT",
+              title: "New work order assigned",
+              body: "A work order has been assigned to you and is awaiting your response.",
+              eventKey: `ASSIGNMENT_CREATED:${assignment.id}`,
+              data: { workOrderId, assignmentId: assignment.id },
+            },
+            prisma,
+          );
+        }
+        return assignment;
       } catch (error) {
         if (isAssignmentConstraintError(error)) {
           throw conflict(
@@ -650,10 +707,15 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
       ]);
       return { items, page: query.page, pageSize: query.pageSize, totalItems };
     },
-    async reassignAssignment(assignmentId: string, adminUserId: string, input: ReassignmentInput) {
+    async reassignAssignment(
+      assignmentId: string,
+      adminUserId: string,
+      input: ReassignmentInput,
+      auditContext?: AuditContext,
+    ) {
       const prisma = dependencies.getPrismaClient();
       try {
-        return await withSerializableRetry(prisma, async (transaction) => {
+        const outcome = await withSerializableRetry(prisma, async (transaction) => {
           const oldAssignment = await transaction.assignment.findFirst({
             where: { id: assignmentId, status: { in: [...activeAssignmentStatuses] } },
             select: {
@@ -716,7 +778,7 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
           if (ended.count !== 1) {
             throw conflict("The assignment changed concurrently.", "ASSIGNMENT_CONFLICT");
           }
-          return transaction.assignment.create({
+          const created = await transaction.assignment.create({
             data: {
               workOrderId: oldAssignment.workOrderId,
               technicianProfileId: input.technicianProfileId,
@@ -726,7 +788,102 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
             },
             select: assignmentAdminSelect,
           });
+          return {
+            created,
+            workOrderId: oldAssignment.workOrderId,
+            previousTechnicianProfileId: oldAssignment.technicianProfileId,
+            cancelledAppointmentIds: activeAppointments.map((appointment) => appointment.id),
+          };
         });
+        const actorId = auditContext?.actorId ?? adminUserId;
+        await auditLogger.log(
+          {
+            actorId,
+            action: "ASSIGNMENT_REASSIGNED",
+            entityType: "Assignment",
+            entityId: outcome.created.id,
+            metadata: {
+              workOrderId: outcome.workOrderId,
+              previousAssignmentId: assignmentId,
+              previousTechnicianProfileId: outcome.previousTechnicianProfileId,
+              newTechnicianProfileId: input.technicianProfileId,
+              cancelledAppointmentsCount: outcome.cancelledAppointmentIds.length,
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        for (const appointmentId of outcome.cancelledAppointmentIds) {
+          await auditLogger.log(
+            {
+              actorId,
+              action: "APPOINTMENT_CANCELLED",
+              entityType: "Appointment",
+              entityId: appointmentId,
+              metadata: {
+                workOrderId: outcome.workOrderId,
+                reason: "assignment_reassigned",
+              },
+              requestId: auditContext?.requestId ?? null,
+              ipAddress: auditContext?.ipAddress ?? null,
+            },
+            prisma,
+          );
+        }
+        const [newTechUserId, previousTechUserId, reassignedCustomerUserId] = await Promise.all([
+          outcome.created.technician?.user?.id ??
+            resolveTechnicianUserId(prisma, input.technicianProfileId),
+          resolveTechnicianUserId(prisma, outcome.previousTechnicianProfileId),
+          resolveWorkOrderCustomerUserId(prisma, outcome.workOrderId),
+        ]);
+        if (newTechUserId) {
+          await notificationWriter.notify(
+            {
+              userId: newTechUserId,
+              type: "ASSIGNMENT",
+              title: "New work order assigned",
+              body: "A work order has been reassigned to you and is awaiting your response.",
+              eventKey: `ASSIGNMENT_CREATED:${outcome.created.id}`,
+              data: { workOrderId: outcome.workOrderId, assignmentId: outcome.created.id },
+            },
+            prisma,
+          );
+        }
+        if (previousTechUserId) {
+          await notificationWriter.notify(
+            {
+              userId: previousTechUserId,
+              type: "ASSIGNMENT",
+              title: "Work order reassigned",
+              body: "Your assignment for a work order has been reassigned to another technician.",
+              eventKey: `ASSIGNMENT_REASSIGNED_AWAY:${assignmentId}`,
+              data: { workOrderId: outcome.workOrderId, assignmentId },
+            },
+            prisma,
+          );
+        }
+        for (const appointmentId of outcome.cancelledAppointmentIds) {
+          for (const recipientId of [previousTechUserId, reassignedCustomerUserId]) {
+            if (!recipientId) continue;
+            await notificationWriter.notify(
+              {
+                userId: recipientId,
+                type: "APPOINTMENT",
+                title: "Appointment cancelled",
+                body: "An appointment was cancelled because the technician assignment was reassigned.",
+                eventKey: `APPOINTMENT_CANCELLED:${appointmentId}`,
+                data: {
+                  workOrderId: outcome.workOrderId,
+                  appointmentId,
+                  reason: "assignment_reassigned",
+                },
+              },
+              prisma,
+            );
+          }
+        }
+        return outcome.created;
       } catch (error) {
         if (isAssignmentConstraintError(error)) {
           throw conflict(
@@ -790,11 +947,16 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
         });
       });
     },
-    async createAppointment(workOrderId: string, adminUserId: string, input: AppointmentInput) {
+    async createAppointment(
+      workOrderId: string,
+      adminUserId: string,
+      input: AppointmentInput,
+      auditContext?: AuditContext,
+    ) {
       assertValidAppointmentDuration(input.startsAt, input.endsAt);
       const prisma = dependencies.getPrismaClient();
       try {
-        return await withSerializableRetry(prisma, async (transaction) => {
+        const outcome = await withSerializableRetry(prisma, async (transaction) => {
           const workOrder = await requireSchedulableWorkOrder(transaction, workOrderId);
           const assignment = await transaction.assignment.findFirst({
             where: {
@@ -835,7 +997,8 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
             },
             select: appointmentSelect,
           });
-          if (workOrder.status === "APPROVED") {
+          const transitionedToScheduled = workOrder.status === "APPROVED";
+          if (transitionedToScheduled) {
             const updated = await transaction.workOrder.updateMany({
               where: { id: workOrderId, status: "APPROVED", deletedAt: null },
               data: { status: "SCHEDULED" },
@@ -854,8 +1017,70 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
               select: { id: true },
             });
           }
-          return appointment;
+          return { appointment, transitionedToScheduled };
         });
+        const actorId = auditContext?.actorId ?? adminUserId;
+        await auditLogger.log(
+          {
+            actorId,
+            action: "APPOINTMENT_CREATED",
+            entityType: "Appointment",
+            entityId: outcome.appointment.id,
+            metadata: {
+              workOrderId,
+              assignmentId: outcome.appointment.assignmentId,
+              technicianProfileId: outcome.appointment.technicianProfileId,
+              startsAt: outcome.appointment.startsAt.toISOString(),
+              endsAt: outcome.appointment.endsAt.toISOString(),
+              status: outcome.appointment.status,
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        if (outcome.transitionedToScheduled) {
+          await auditLogger.log(
+            {
+              actorId,
+              action: "WORK_ORDER_STATUS_CHANGED",
+              entityType: "WorkOrder",
+              entityId: workOrderId,
+              metadata: {
+                previousStatus: "APPROVED",
+                newStatus: "SCHEDULED",
+                appointmentId: outcome.appointment.id,
+              },
+              requestId: auditContext?.requestId ?? null,
+              ipAddress: auditContext?.ipAddress ?? null,
+            },
+            prisma,
+          );
+        }
+        const [apptTechUserId, apptCustomerUserId] = await Promise.all([
+          resolveTechnicianUserId(prisma, outcome.appointment.technicianProfileId),
+          resolveWorkOrderCustomerUserId(prisma, workOrderId),
+        ]);
+        for (const recipientId of [apptTechUserId, apptCustomerUserId]) {
+          if (!recipientId) continue;
+          await notificationWriter.notify(
+            {
+              userId: recipientId,
+              type: "APPOINTMENT",
+              title: "Appointment scheduled",
+              body: "A service appointment has been scheduled.",
+              eventKey: `APPOINTMENT_CREATED:${outcome.appointment.id}`,
+              data: {
+                workOrderId,
+                appointmentId: outcome.appointment.id,
+                startsAt: outcome.appointment.startsAt.toISOString(),
+                endsAt: outcome.appointment.endsAt.toISOString(),
+              },
+            },
+            prisma,
+          );
+        }
+        return outcome.appointment;
       } catch (error) {
         if (isAppointmentConstraintError(error)) {
           throw conflict(
@@ -866,9 +1091,14 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
         throw error;
       }
     },
-    async cancelWorkOrder(workOrderId: string, adminUserId: string, input: CancelWorkOrderInput) {
+    async cancelWorkOrder(
+      workOrderId: string,
+      adminUserId: string,
+      input: CancelWorkOrderInput,
+      auditContext?: AuditContext,
+    ) {
       const prisma = dependencies.getPrismaClient();
-      return withSerializableRetry(prisma, async (transaction) => {
+      const outcome = await withSerializableRetry(prisma, async (transaction) => {
         const workOrder = await transaction.workOrder.findFirst({
           where: { id: workOrderId, deletedAt: null },
           select: { id: true, status: true },
@@ -887,7 +1117,7 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
         });
         if (updated.count !== 1)
           throw conflict("The work order changed concurrently.", "WORK_ORDER_CONFLICT");
-        await transaction.appointment.updateMany({
+        const cancelledAppointments = await transaction.appointment.updateMany({
           where: { workOrderId, status: { in: [...activeAppointmentStatuses] } },
           data: {
             status: "CANCELLED",
@@ -895,7 +1125,7 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
             cancellationReason: "Work order cancelled by administrator.",
           },
         });
-        await transaction.assignment.updateMany({
+        const cancelledAssignments = await transaction.assignment.updateMany({
           where: { workOrderId, status: { in: [...activeAssignmentStatuses] } },
           data: { status: "CANCELLED", endedAt: now },
         });
@@ -909,11 +1139,51 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
           },
           select: { id: true },
         });
-        return transaction.workOrder.findUnique({
+        const result = await transaction.workOrder.findUnique({
           where: { id: workOrderId },
           select: { id: true, workOrderNumber: true, status: true, cancelledAt: true },
         });
+        return {
+          result,
+          cancelledAppointmentsCount: cancelledAppointments.count,
+          cancelledAssignmentsCount: cancelledAssignments.count,
+        };
       });
+      await auditLogger.log(
+        {
+          actorId: auditContext?.actorId ?? adminUserId,
+          action: "WORK_ORDER_CANCELLED",
+          entityType: "WorkOrder",
+          entityId: workOrderId,
+          metadata: {
+            previousStatus: "SCHEDULED",
+            newStatus: "CANCELLED",
+            cancelledAppointmentsCount: outcome.cancelledAppointmentsCount,
+            cancelledAssignmentsCount: outcome.cancelledAssignmentsCount,
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      const cancelCustomerUserId = await resolveWorkOrderCustomerUserId(prisma, workOrderId);
+      if (cancelCustomerUserId) {
+        await notificationWriter.notify(
+          {
+            userId: cancelCustomerUserId,
+            type: "WORK_ORDER",
+            title: "Work order cancelled",
+            body: "Your scheduled work order has been cancelled by an administrator.",
+            eventKey: `WORK_ORDER_CANCELLED:${workOrderId}`,
+            data: {
+              workOrderId,
+              cancelledAppointmentsCount: outcome.cancelledAppointmentsCount,
+            },
+          },
+          prisma,
+        );
+      }
+      return outcome.result;
     },
     async listWorkOrderAppointments(workOrderId: string, query: AdminAppointmentQuery) {
       const prisma = dependencies.getPrismaClient();
@@ -940,13 +1210,14 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
     },
     async rescheduleAppointment(
       appointmentId: string,
-      _adminUserId: string,
+      adminUserId: string,
       input: AppointmentReschedule,
+      auditContext?: AuditContext,
     ) {
       assertValidAppointmentDuration(input.startsAt, input.endsAt);
       const prisma = dependencies.getPrismaClient();
       try {
-        return await withSerializableRetry(prisma, async (transaction) => {
+        const outcome = await withSerializableRetry(prisma, async (transaction) => {
           const current = await transaction.appointment.findFirst({
             where: { id: appointmentId, status: { in: [...reschedulableAppointmentStatuses] } },
             select: {
@@ -1010,7 +1281,7 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
           if (cancelled.count !== 1) {
             throw conflict("The appointment changed concurrently.", "APPOINTMENT_CONFLICT");
           }
-          return transaction.appointment.create({
+          const created = await transaction.appointment.create({
             data: {
               workOrderId: current.workOrderId,
               assignmentId: current.assignmentId,
@@ -1022,7 +1293,52 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
             },
             select: appointmentSelect,
           });
+          return { current, created };
         });
+        await auditLogger.log(
+          {
+            actorId: auditContext?.actorId ?? adminUserId,
+            action: "APPOINTMENT_RESCHEDULED",
+            entityType: "Appointment",
+            entityId: outcome.created.id,
+            metadata: {
+              workOrderId: outcome.current.workOrderId,
+              assignmentId: outcome.current.assignmentId,
+              technicianProfileId: outcome.current.technicianProfileId,
+              previousAppointmentId: outcome.current.id,
+              startsAt: outcome.created.startsAt.toISOString(),
+              endsAt: outcome.created.endsAt.toISOString(),
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        const [reschedTechUserId, reschedCustomerUserId] = await Promise.all([
+          resolveTechnicianUserId(prisma, outcome.current.technicianProfileId),
+          resolveWorkOrderCustomerUserId(prisma, outcome.current.workOrderId),
+        ]);
+        for (const recipientId of [reschedTechUserId, reschedCustomerUserId]) {
+          if (!recipientId) continue;
+          await notificationWriter.notify(
+            {
+              userId: recipientId,
+              type: "APPOINTMENT",
+              title: "Appointment rescheduled",
+              body: "A service appointment has been rescheduled.",
+              eventKey: `APPOINTMENT_RESCHEDULED:${outcome.created.id}`,
+              data: {
+                workOrderId: outcome.current.workOrderId,
+                appointmentId: outcome.created.id,
+                previousAppointmentId: outcome.current.id,
+                startsAt: outcome.created.startsAt.toISOString(),
+                endsAt: outcome.created.endsAt.toISOString(),
+              },
+            },
+            prisma,
+          );
+        }
+        return outcome.created;
       } catch (error) {
         if (isAppointmentConstraintError(error)) {
           throw conflict(

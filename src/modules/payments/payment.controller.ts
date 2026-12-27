@@ -2,6 +2,7 @@ import type { Request, RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminPaymentListQuerySchema,
   checkoutParamsSchema,
@@ -26,7 +27,11 @@ function userId(request: Request): string {
 export function createCheckoutController(validation: CheckoutValidation): RequestHandler {
   return async (request, response) => {
     const { invoiceId } = validation.getData(request).params;
-    const result = await paymentService.createCheckout(userId(request), invoiceId);
+    const result = await paymentService.createCheckout(
+      userId(request),
+      invoiceId,
+      extractAuditContext(request),
+    );
     sendSuccess(response, "Checkout session created.", result, 201);
   };
 }
@@ -76,6 +81,10 @@ export const stripeWebhookController: RequestHandler = async (request, response)
     request.body,
     request.get("stripe-signature"),
   );
-  const result = await paymentService.processWebhookEvent(event);
+  const result = await paymentService.processWebhookEvent(event, {
+    actorId: null,
+    requestId: request.requestId ?? null,
+    ipAddress: request.ip ?? null,
+  });
   sendSuccess(response, "Webhook received.", result);
 };

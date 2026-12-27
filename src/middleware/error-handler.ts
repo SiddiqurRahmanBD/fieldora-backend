@@ -34,10 +34,12 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
 
   logger.error(
     {
-      err: error,
       requestId: request.requestId,
       method: request.method,
-      path: request.originalUrl,
+      path: request.path,
+      statusCode,
+      errorType: error instanceof Error ? error.name : typeof error,
+      ...(appError ? { errorCode: appError.code } : {}),
     },
     "Request failed",
   );

@@ -1,19 +1,30 @@
 import "dotenv/config";
 import { z } from "zod";
 
-const optionalSecret = z.string().min(1).optional();
-const rateLimitHmacSecret = z
-  .string()
-  .refine((value) => {
-    if (!/^[A-Za-z0-9_-]+$/.test(value)) return false;
-    const decoded = Buffer.from(value, "base64url");
-    return decoded.length >= 32 && decoded.toString("base64url") === value;
-  }, "must be canonical Base64URL encoding of at least 32 decoded bytes")
-  .optional();
+const optionalNonEmptyString = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().min(1).optional(),
+);
+const optionalSecret = optionalNonEmptyString;
+const rateLimitHmacSecret = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z
+    .string()
+    .refine((value) => {
+      if (!/^[A-Za-z0-9_-]+$/.test(value)) return false;
+      const decoded = Buffer.from(value, "base64url");
+      return decoded.length >= 32 && decoded.toString("base64url") === value;
+    }, "must be canonical Base64URL encoding of at least 32 decoded bytes")
+    .optional(),
+);
 const httpUrl = z
   .string()
   .url()
   .refine((value) => ["http:", "https:"].includes(new URL(value).protocol));
+const optionalHttpUrl = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  httpUrl.optional(),
+);
 
 const environmentSchema = z
   .object({
@@ -22,9 +33,15 @@ const environmentSchema = z
     VERCEL_ENV: z.enum(["production", "preview", "development"]).optional(),
     OPENAPI_DOCS_ENABLED: z.enum(["true", "false"]).optional(),
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
-    DATABASE_URL: z.string().min(1).optional(),
-    JWT_ACCESS_SECRET: z.string().min(32).optional(),
-    JWT_REFRESH_SECRET: z.string().min(32).optional(),
+    DATABASE_URL: optionalNonEmptyString,
+    JWT_ACCESS_SECRET: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(32).optional(),
+    ),
+    JWT_REFRESH_SECRET: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().min(32).optional(),
+    ),
     JWT_ACCESS_EXPIRES_IN: z
       .string()
       .regex(/^\d+[smhd]$/)
@@ -35,17 +52,17 @@ const environmentSchema = z
       .default("30d"),
     JWT_ISSUER: z.string().min(1).default("fieldora-backend"),
     JWT_AUDIENCE: z.string().min(1).default("fieldora-client"),
-    GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_CLIENT_ID: optionalNonEmptyString,
     REFRESH_COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).default("lax"),
     CLIENT_URL: z.string().min(1).default("http://localhost:5173"),
     STRIPE_SECRET_KEY: optionalSecret,
     STRIPE_WEBHOOK_SECRET: optionalSecret,
-    STRIPE_SUCCESS_URL: httpUrl.optional(),
-    STRIPE_CANCEL_URL: httpUrl.optional(),
+    STRIPE_SUCCESS_URL: optionalHttpUrl,
+    STRIPE_CANCEL_URL: optionalHttpUrl,
     CLOUDINARY_CLOUD_NAME: optionalSecret,
     CLOUDINARY_API_KEY: optionalSecret,
     CLOUDINARY_API_SECRET: optionalSecret,
-    UPSTASH_REDIS_REST_URL: httpUrl.optional(),
+    UPSTASH_REDIS_REST_URL: optionalHttpUrl,
     UPSTASH_REDIS_REST_TOKEN: optionalSecret,
     RATE_LIMIT_TRUSTED_PROXY: z.enum(["direct", "vercel"]).default("direct"),
     RATE_LIMIT_HMAC_SECRET: rateLimitHmacSecret,

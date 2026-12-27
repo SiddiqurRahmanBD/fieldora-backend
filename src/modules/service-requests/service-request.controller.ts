@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminServiceRequestListQuerySchema,
   createServiceRequestSchema,
@@ -112,7 +113,11 @@ export function createApproveServiceRequestController(
 ): RequestHandler {
   return async (request, response) => {
     const { requestId } = validation.getData(request).params;
-    const workOrder = await service.approve(requestId, authenticatedUserId(request));
+    const workOrder = await service.approve(
+      requestId,
+      authenticatedUserId(request),
+      extractAuditContext(request),
+    );
     sendSuccess(response, "Service request approved and work order created.", { workOrder });
   };
 }
@@ -127,7 +132,12 @@ export function createRejectServiceRequestController(
     sendSuccess(
       response,
       "Service request rejected successfully.",
-      await service.reject(requestId, authenticatedUserId(request), body),
+      await service.reject(
+        requestId,
+        authenticatedUserId(request),
+        body,
+        extractAuditContext(request),
+      ),
     );
   };
 }

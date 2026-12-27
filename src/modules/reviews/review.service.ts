@@ -1,16 +1,35 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import {
+  type AuditContext,
+  type AuditLogClient,
+  type AuditLogWriter,
+  auditService,
+} from "../audit/audit.service.js";
+import {
+  type NotificationClient,
+  type NotificationWriter,
+  notificationService,
+  resolveCustomerUserId,
+} from "../notifications/notification.service.js";
 import type {
   AdminReviewListQuery,
   CreateReviewInput,
   CustomerReviewListQuery,
 } from "./review.schemas.js";
 
-type ReviewPrisma = Pick<PrismaClient, "customerProfile" | "workOrder" | "review" | "$transaction">;
+type ReviewPrisma = Pick<
+  PrismaClient,
+  "customerProfile" | "workOrder" | "review" | "$transaction"
+> &
+  AuditLogClient &
+  NotificationClient;
 
 export interface ReviewServiceDependencies {
   getPrismaClient: () => ReviewPrisma;
+  auditLogger?: AuditLogWriter;
+  notificationWriter?: NotificationWriter;
 }
 
 const reviewSelect = {
@@ -87,8 +106,15 @@ function reviewOrder(sortBy: "createdAt" | "rating", sortOrder: "asc" | "desc") 
 }
 
 export function createReviewService(dependencies: ReviewServiceDependencies) {
+  const auditLogger = dependencies.auditLogger ?? auditService;
+  const notificationWriter = dependencies.notificationWriter ?? notificationService;
   return {
-    async create(userId: string, workOrderId: string, input: CreateReviewInput) {
+    async create(
+      userId: string,
+      workOrderId: string,
+      input: CreateReviewInput,
+      auditContext?: AuditContext,
+    ) {
       const prisma = dependencies.getPrismaClient();
       try {
         const review = await serializable(prisma, async (transaction) => {
@@ -128,6 +154,22 @@ export function createReviewService(dependencies: ReviewServiceDependencies) {
           });
           return serializeReview(created);
         });
+        await auditLogger.log(
+          {
+            actorId: auditContext?.actorId ?? userId,
+            action: "REVIEW_SUBMITTED",
+            entityType: "Review",
+            entityId: review.id,
+            metadata: {
+              workOrderId,
+              rating: review.rating,
+              isPublished: review.isPublished,
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
         return review;
       } catch (error) {
         if (hasPrismaCode(error, "P2002")) throw reviewAlreadyExists();
@@ -214,14 +256,51 @@ export function createReviewService(dependencies: ReviewServiceDependencies) {
       return serializeReview(review);
     },
 
-    async setPublished(reviewId: string, isPublished: boolean) {
+    async setPublished(reviewId: string, isPublished: boolean, auditContext?: AuditContext) {
+      const prisma = dependencies.getPrismaClient();
       try {
-        const review = await dependencies.getPrismaClient().review.update({
+        const review = await prisma.review.update({
           where: { id: reviewId },
           data: { isPublished },
-          select: reviewSelect,
+          select: { ...reviewSelect, customerId: true },
         });
-        return serializeReview(review);
+        const serialized = serializeReview(review);
+        await auditLogger.log(
+          {
+            actorId: auditContext?.actorId ?? null,
+            action: "REVIEW_MODERATED",
+            entityType: "Review",
+            entityId: serialized.id,
+            metadata: {
+              workOrderId: serialized.workOrderId,
+              isPublished: serialized.isPublished,
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+        const customerUserId = await resolveCustomerUserId(prisma, review.customerId);
+        if (customerUserId) {
+          await notificationWriter.notify(
+            {
+              userId: customerUserId,
+              type: "REVIEW",
+              title: isPublished ? "Review published" : "Review unpublished",
+              body: isPublished
+                ? "Your submitted review has been published by an administrator."
+                : "Your submitted review has been unpublished by an administrator.",
+              eventKey: `REVIEW_MODERATED:${serialized.id}:${isPublished ? "published" : "unpublished"}`,
+              data: {
+                reviewId: serialized.id,
+                workOrderId: serialized.workOrderId,
+                isPublished: serialized.isPublished,
+              },
+            },
+            prisma,
+          );
+        }
+        return serialized;
       } catch (error) {
         if (hasPrismaCode(error, "P2025")) throw notFound("review");
         throw error;

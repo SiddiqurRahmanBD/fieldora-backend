@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import type { ValidationMiddleware } from "../../middleware/validate.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendPaginated, sendSuccess } from "../../shared/utils/api-response.js";
+import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminTechnicianRateSchema,
   adminUsersQuerySchema,
@@ -142,7 +143,7 @@ export function createAdminCreateTechnicianController(
     sendCreated(
       response,
       "Technician account created successfully.",
-      await service.createTechnician(body),
+      await service.createTechnician(body, extractAuditContext(request)),
     );
   };
 }
@@ -174,7 +175,7 @@ export function createAdminUpdateUserStatusController(
     sendSuccess(
       response,
       "User status updated successfully.",
-      await service.updateUserStatus(userId, status),
+      await service.updateUserStatus(userId, status, extractAuditContext(request)),
     );
   };
 }
@@ -189,7 +190,7 @@ export function createAdminUpdateTechnicianRateController(
     sendSuccess(
       response,
       "Technician hourly rate updated successfully.",
-      await service.updateTechnicianHourlyRate(userId, body),
+      await service.updateTechnicianHourlyRate(userId, body, extractAuditContext(request)),
     );
   };
 }

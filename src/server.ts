@@ -30,7 +30,10 @@ function shutdown(signal: NodeJS.Signals): void {
 
   server.close((error) => {
     if (error) {
-      logger.error({ err: error }, "HTTP server shutdown failed");
+      logger.error(
+        { errorType: error instanceof Error ? error.name : typeof error },
+        "HTTP server shutdown failed",
+      );
       process.exitCode = 1;
       return;
     }
