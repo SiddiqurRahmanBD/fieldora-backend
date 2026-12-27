@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createNoopCacheStore } from "../dist/lib/cache.js";
 import { authorizeRoles } from "../dist/middleware/authorize.js";
 import {
   adminCategoryListQuerySchema,
@@ -113,7 +114,10 @@ function createHarness(overrides = {}) {
   };
   return {
     calls,
-    service: createServiceManagementService({ getPrismaClient: () => prisma }),
+    service: createServiceManagementService({
+      getPrismaClient: () => prisma,
+      cache: createNoopCacheStore(),
+    }),
   };
 }
 
