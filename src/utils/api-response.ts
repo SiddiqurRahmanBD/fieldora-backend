@@ -91,7 +91,6 @@ export function sendFailure(
   return response.status(statusCode).json({ success: false, message, errors });
 }
 
-// FixItNow compatible sendResponse helper
 export function sendResponse<T>(
   response: Response,
   data: {
