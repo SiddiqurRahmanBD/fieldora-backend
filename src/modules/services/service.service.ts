@@ -1,5 +1,13 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
+import {
+  type CacheStore,
+  cacheNamespaces,
+  cacheTtlSeconds,
+  defaultCacheStore,
+  getOrSetCache,
+  invalidateCacheNamespace,
+} from "../../lib/cache.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import type {
@@ -28,6 +36,7 @@ type DiscoveryServiceQuery = z.output<typeof discoveryServiceQuerySchema>;
 
 export interface ServiceManagementDependencies {
   getPrismaClient: () => ServicePrisma;
+  cache?: CacheStore;
 }
 
 const adminCategorySelect = {
@@ -154,6 +163,7 @@ function serviceOrderBy(
 }
 
 export function createServiceManagementService(dependencies: ServiceManagementDependencies) {
+  const cache = dependencies.cache ?? defaultCacheStore;
   return {
     async createCategory(input: NewCategory) {
       const prisma = dependencies.getPrismaClient();
@@ -166,7 +176,7 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
           select: { id: true },
         });
         if (duplicate) throw duplicateCategory();
-        return await prisma.serviceCategory.create({
+        const created = await prisma.serviceCategory.create({
           data: {
             name: input.name,
             slug,
@@ -175,6 +185,8 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
           },
           select: adminCategorySelect,
         });
+        await invalidateCacheNamespace(cache, cacheNamespaces.catalog);
+        return created;
       } catch (error) {
         if (isPrismaCode(error, "P2002")) throw duplicateCategory();
         throw error;
@@ -225,7 +237,7 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
           select: { id: true },
         });
         if (duplicate) throw duplicateCategory();
-        return await prisma.serviceCategory.update({
+        const updated = await prisma.serviceCategory.update({
           where: { id: categoryId },
           data: {
             ...(input.name === undefined ? {} : { name }),
@@ -235,6 +247,8 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
           },
           select: adminCategorySelect,
         });
+        await invalidateCacheNamespace(cache, cacheNamespaces.catalog);
+        return updated;
       } catch (error) {
         if (isPrismaCode(error, "P2002")) throw duplicateCategory();
         throw error;
@@ -261,11 +275,12 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
           select: { id: true },
         });
       });
+      await invalidateCacheNamespace(cache, cacheNamespaces.catalog);
     },
     async createService(input: NewService) {
       const prisma = dependencies.getPrismaClient();
       try {
-        return await serializable(prisma, async (transaction) => {
+        const created = await serializable(prisma, async (transaction) => {
           const category = await transaction.serviceCategory.findFirst({
             where: { id: input.categoryId, deletedAt: null },
             select: { id: true, slug: true },
@@ -296,6 +311,8 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
             select: adminServiceSelect,
           });
         });
+        await invalidateCacheNamespace(cache, cacheNamespaces.catalog);
+        return created;
       } catch (error) {
         if (isPrismaCode(error, "P2002")) throw duplicateService();
         throw error;
@@ -380,7 +397,7 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
           select: { id: true },
         });
         if (duplicate) throw duplicateService();
-        return await prisma.service.update({
+        const updated = await prisma.service.update({
           where: { id: serviceId },
           data: {
             ...(input.categoryId === undefined ? {} : { categoryId }),
@@ -402,6 +419,8 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
           },
           select: adminServiceSelect,
         });
+        await invalidateCacheNamespace(cache, cacheNamespaces.catalog);
+        return updated;
       } catch (error) {
         if (isPrismaCode(error, "P2002")) throw duplicateService();
         throw error;
@@ -413,6 +432,7 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
         data: { isActive },
       });
       if (result.count !== 1) throw notFound("service");
+      await invalidateCacheNamespace(cache, cacheNamespaces.catalog);
       return this.getAdminService(serviceId);
     },
     async deleteService(serviceId: string) {
@@ -421,71 +441,112 @@ export function createServiceManagementService(dependencies: ServiceManagementDe
         data: { isActive: false, deletedAt: new Date() },
       });
       if (result.count !== 1) throw notFound("service");
+      await invalidateCacheNamespace(cache, cacheNamespaces.catalog);
     },
     async listDiscoveryCategories(query: DiscoveryCategoryQuery) {
-      const where: Prisma.ServiceCategoryWhereInput = {
-        isActive: true,
-        deletedAt: null,
-        ...(query.search ? { name: { contains: query.search, mode: "insensitive" } } : {}),
-      };
-      const prisma = dependencies.getPrismaClient();
-      const [items, totalItems] = await Promise.all([
-        prisma.serviceCategory.findMany({
-          where,
-          select: publicCategorySelect,
-          orderBy: categoryOrderBy(query),
-          skip: (query.page - 1) * query.pageSize,
-          take: query.pageSize,
-        }),
-        prisma.serviceCategory.count({ where }),
-      ]);
-      return { items, page: query.page, pageSize: query.pageSize, totalItems };
+      return getOrSetCache(
+        cache,
+        cacheNamespaces.catalog,
+        "categories",
+        {
+          page: query.page,
+          pageSize: query.pageSize,
+          search: query.search,
+          sortBy: query.sortBy,
+          sortOrder: query.sortOrder,
+        },
+        cacheTtlSeconds.publicCategories,
+        async () => {
+          const where: Prisma.ServiceCategoryWhereInput = {
+            isActive: true,
+            deletedAt: null,
+            ...(query.search ? { name: { contains: query.search, mode: "insensitive" } } : {}),
+          };
+          const prisma = dependencies.getPrismaClient();
+          const [items, totalItems] = await Promise.all([
+            prisma.serviceCategory.findMany({
+              where,
+              select: publicCategorySelect,
+              orderBy: categoryOrderBy(query),
+              skip: (query.page - 1) * query.pageSize,
+              take: query.pageSize,
+            }),
+            prisma.serviceCategory.count({ where }),
+          ]);
+          return { items, page: query.page, pageSize: query.pageSize, totalItems };
+        },
+      );
     },
     async listDiscoveryServices(query: DiscoveryServiceQuery) {
-      const where: Prisma.ServiceWhereInput = {
-        isActive: true,
-        deletedAt: null,
-        category: { is: { isActive: true, deletedAt: null } },
-        ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-        ...(query.search
-          ? {
-              OR: [
-                { name: { contains: query.search, mode: "insensitive" } },
-                { description: { contains: query.search, mode: "insensitive" } },
-                {
-                  category: {
-                    is: { name: { contains: query.search, mode: "insensitive" } },
-                  },
-                },
-              ],
-            }
-          : {}),
-      };
-      const prisma = dependencies.getPrismaClient();
-      const [items, totalItems] = await Promise.all([
-        prisma.service.findMany({
-          where,
-          select: publicServiceSelect,
-          orderBy: serviceOrderBy(query),
-          skip: (query.page - 1) * query.pageSize,
-          take: query.pageSize,
-        }),
-        prisma.service.count({ where }),
-      ]);
-      return { items, page: query.page, pageSize: query.pageSize, totalItems };
+      return getOrSetCache(
+        cache,
+        cacheNamespaces.catalog,
+        "services",
+        {
+          page: query.page,
+          pageSize: query.pageSize,
+          categoryId: query.categoryId,
+          search: query.search,
+          sortBy: query.sortBy,
+          sortOrder: query.sortOrder,
+        },
+        cacheTtlSeconds.publicServices,
+        async () => {
+          const where: Prisma.ServiceWhereInput = {
+            isActive: true,
+            deletedAt: null,
+            category: { is: { isActive: true, deletedAt: null } },
+            ...(query.categoryId ? { categoryId: query.categoryId } : {}),
+            ...(query.search
+              ? {
+                  OR: [
+                    { name: { contains: query.search, mode: "insensitive" } },
+                    { description: { contains: query.search, mode: "insensitive" } },
+                    {
+                      category: {
+                        is: { name: { contains: query.search, mode: "insensitive" } },
+                      },
+                    },
+                  ],
+                }
+              : {}),
+          };
+          const prisma = dependencies.getPrismaClient();
+          const [items, totalItems] = await Promise.all([
+            prisma.service.findMany({
+              where,
+              select: publicServiceSelect,
+              orderBy: serviceOrderBy(query),
+              skip: (query.page - 1) * query.pageSize,
+              take: query.pageSize,
+            }),
+            prisma.service.count({ where }),
+          ]);
+          return { items, page: query.page, pageSize: query.pageSize, totalItems };
+        },
+      );
     },
     async getDiscoveryService(serviceId: string) {
-      const service = await dependencies.getPrismaClient().service.findFirst({
-        where: {
-          id: serviceId,
-          isActive: true,
-          deletedAt: null,
-          category: { is: { isActive: true, deletedAt: null } },
+      return getOrSetCache(
+        cache,
+        cacheNamespaces.catalog,
+        "service",
+        { serviceId },
+        cacheTtlSeconds.publicServiceDetail,
+        async () => {
+          const service = await dependencies.getPrismaClient().service.findFirst({
+            where: {
+              id: serviceId,
+              isActive: true,
+              deletedAt: null,
+              category: { is: { isActive: true, deletedAt: null } },
+            },
+            select: publicServiceSelect,
+          });
+          if (!service) throw notFound("service");
+          return service;
         },
-        select: publicServiceSelect,
-      });
-      if (!service) throw notFound("service");
-      return service;
+      );
     },
   };
 }
