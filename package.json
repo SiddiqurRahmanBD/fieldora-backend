@@ -11,10 +11,15 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "admin:bootstrap": "tsx src/scripts/bootstrap-admin.ts",
+    "seed": "tsx src/scripts/seed.ts",
+    "docs:srs": "node scripts/render-srs.mjs",
     "test": "pnpm build && node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome format --write ."
+  },
+  "prisma": {
+    "seed": "tsx src/scripts/seed.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "7.3.4",
