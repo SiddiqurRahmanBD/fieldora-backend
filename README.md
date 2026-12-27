@@ -1,8 +1,42 @@
 # Fieldora backend
 
+The current system requirements baseline is available as the [SRS source](docs/FIELDORA-SRS.md) and [generated PDF](docs/Fieldora-SRS.pdf). Regenerate the PDF from the source with `pnpm docs:srs`.
+
+A generated Postman Collection covering all 116 documented API operations is available at [docs/Fieldora.postman_collection.json](docs/Fieldora.postman_collection.json). Import it into Postman and set the `baseUrl` and `accessToken` collection variables.
+
+## Setup and testing
+
+```powershell
+pnpm install
+pnpm typecheck
+pnpm lint
+pnpm build
+pnpm test
+```
+
+## Local configuration
+
+Copy `.env.example` to `.env` for local development. Empty values are treated as unset; the checked-in template validates without enabling Google, Stripe, Cloudinary, Redis, or database access. Never put real credentials in `.env.example`.
+
+`DATABASE_URL` is optional for starting the HTTP process, but database-backed operations require a valid PostgreSQL URL. Authentication requests require independently generated `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values of at least 32 characters. Production and Vercel Preview additionally require those JWT secrets, HTTPS Upstash REST URL and token, and a dedicated canonical unpadded Base64URL `RATE_LIMIT_HMAC_SECRET` containing at least 32 random bytes. Stripe requires all four `STRIPE_*` values together and accepts Test Mode keys only. Cloudinary requires all three `CLOUDINARY_*` values together. Google login requires `GOOGLE_CLIENT_ID`; ordinary password login does not.
+
+The application validates configuration at startup but deliberately does not connect to PostgreSQL during startup. `/health` reports process liveness. `/api/v1/ready` verifies required configuration only; its response marks database connectivity `not_checked` and must not be treated as a database connectivity probe.
+
+## Google and Stripe setup
+
+For Google login, create a Google OAuth 2.0 Web client. Configure the frontend site's origin as an authorized JavaScript origin; this Google Identity Services ID-token flow does not use a backend OAuth redirect URI. Set the same client ID as `NEXT_PUBLIC_GOOGLE_CLIENT_ID` in the frontend and `GOOGLE_CLIENT_ID` in the backend. Add the frontend origin to the backend `CLIENT_URL` allowlist.
+
+Stripe settings are optional as a group. For Test Mode, configure an `sk_test_` secret key, a `whsec_` webhook signing secret, a success URL containing Stripe's `{CHECKOUT_SESSION_ID}` placeholder, and a cancellation URL. The webhook endpoint is `POST /api/v1/payments/stripe/webhook`; local and production webhook forwarding/setup is documented in [the payment module README](src/modules/payments/README.md). Never use Live Mode keys in this application configuration.
+
+For Vercel, configure Production and Preview variables separately, use HTTPS origins, and share the same JWT and rate-limit HMAC values across function instances. Do not run database migrations during function startup. Use a single serialized release job after the existing-database adoption review described in [the Prisma migration workflow](prisma/README.md).
+
+## Database migrations
+
+Prisma migration history has not yet been initialized. See [the migration workflow and adoption precautions](prisma/README.md). Do not run migration commands against an existing database until its schema, data, and installed custom constraints have been inspected and matched to a baseline.
+
 ## API documentation
 
-The generated OpenAPI 3.1.0 document currently describes 90 API operations. With the default local port, open [Swagger UI](http://localhost:3000/api-docs) or download the [raw OpenAPI JSON](http://localhost:3000/api-docs/openapi.json). If `PORT` is changed, replace `3000` with the configured port.
+The generated OpenAPI 3.1.0 document currently describes 116 API operations. With the default local port, open [Swagger UI](http://localhost:3000/api-docs) or download the [raw OpenAPI JSON](http://localhost:3000/api-docs/openapi.json). If `PORT` is changed, replace `3000` with the configured port.
 
 Bearer authentication is documented for secured operations. Swagger UI is configured for documentation browsing only; interactive API requests are disabled. Documented `CUSTOMER`, `TECHNICIAN`, and `ADMIN` role restrictions are enforced by the API middleware. The `RefreshCookie` scheme is also documented, but Swagger UI cannot manually read or set the application's HttpOnly refresh cookie; refresh and logout depend on a cookie already held by the same-origin browser session.
 
@@ -12,7 +46,7 @@ Customers can submit one 1–5 star review for each of their completed work orde
 
 Documentation is enabled by default outside production and disabled by default in production. Set `OPENAPI_DOCS_ENABLED=true` to expose the docs in production, or `OPENAPI_DOCS_ENABLED=false` to keep them disabled in any environment. When disabled, both documentation endpoints return the normal application 404 response.
 
-OpenAPI describes the current public request and response contracts; it does not enforce authentication, roles, or business rules. The 90-operation count excludes the root and API-versioned health endpoints. Swagger UI Try It Out is disabled, and browser-level verification of the raw-body Stripe signature contract remains the responsibility of the API middleware.
+OpenAPI describes the current public request and response contracts; it does not enforce authentication, roles, or business rules. The 116-operation count excludes the root and API-versioned health endpoints. Swagger UI Try It Out is disabled, and browser-level verification of the raw-body Stripe signature contract remains the responsibility of the API middleware.
 
 ## Rate limiting
 
@@ -49,3 +83,19 @@ No Prisma schema change or migration draft was needed for this integration. No m
 Public registration and Google registration create `CUSTOMER` accounts only. There is no public Admin registration or role-assignment endpoint. To provision the initial Admin, provide a valid PostgreSQL `DATABASE_URL` through the operator's private runtime environment and run `pnpm admin:bootstrap`. The interactive CLI collects the Admin name and email and prompts for the password twice without displaying it. See [authentication and Admin provisioning](src/modules/auth/README.md) for the workflow and recovery notes.
 
 The bootstrap command refuses to create an Admin if any Admin record exists, including inactive and soft-deleted accounts. For an evaluation demo, provision the account with this command and share its login details privately through the approved evaluator channel. Do not commit or publish real demo credentials or default passwords.
+
+### Idempotent database seed (`pnpm seed`)
+
+For fresh development or demo databases, an idempotent seed script is provided at [src/scripts/seed.ts](src/scripts/seed.ts) (also registered under `prisma.seed` in `package.json`). It upserts one `ADMIN` user and three starter service categories (`HVAC`, `Plumbing`, `Electrical`) with one service each. Passwords are validated with the registration password policy and hashed with Argon2id; existing accounts are never overwritten.
+
+Set these environment variables privately before running `pnpm seed` (or `pnpm exec prisma db seed`):
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE?schema=public
+SEED_ADMIN_EMAIL=admin@example.com
+SEED_ADMIN_PASSWORD=replace-with-strong-password
+SEED_ADMIN_FIRST_NAME=Demo
+SEED_ADMIN_LAST_NAME=Admin
+```
+
+Never put real credentials in `.env.example` or source control.

@@ -1,0 +1,340 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 7 0 R 9 0 R 11 0 R 13 0 R 15 0 R] /Count 6 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 4363 >>
+stream
+0.16 0.24 0.34 rg 54 756 504 1 re f
+BT /F2 8 Tf 54 770 Td (FIELDORA  |  SOFTWARE REQUIREMENTS SPECIFICATION) Tj ET
+BT /F2 22 Tf 1 0 0 1 54 735 Tm (Fieldora Software Requirements Specification) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 699 Tm (Version: 1.0) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 688 Tm (Date: 27 December 2026) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 677 Tm (System: Fieldora Field Service Management) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 666 Tm (Status: Requirements baseline for the current backend implementation) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 648 Tm (1. Introduction) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 623 Tm (1.1 Purpose) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 598 Tm (This Software Requirements Specification \(SRS\) records the current product scope, actors, functional) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 587 Tm (requirements, interfaces, and quality requirements for Fieldora. It is intended for implementation,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 576 Tm (review, testing, and future frontend integration. It describes the repository implementation and its) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 565 Tm (external dependencies; it does not assert that any external provider or production database has been) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 554 Tm (live-tested.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 536 Tm (1.2 Product scope) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 511 Tm (Fieldora coordinates customer service requests, administrative review, technician assignment and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 500 Tm (scheduling, technician work execution, private work attachments, invoicing, online payment, customer) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 489 Tm (feedback, customer addresses, audit logging, in-app notifications, and role-scoped) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 478 Tm (analytics/reporting. The backend is a TypeScript Express 5 API using Prisma 6 and PostgreSQL. It) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 467 Tm (exposes a versioned REST API \(116 documented operations across 97 paths\), validates request data) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 456 Tm (with Zod, and publishes OpenAPI 3.1.0 documentation according to deployment configuration.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 438 Tm (The backend and a separate Next.js frontend workspace are present. The frontend currently provides) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 427 Tm (the design system, public landing/service/auth pages, in-memory access-token handling with) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 416 Tm (refresh-cookie restoration, and role-gated account workspaces with API-backed list views. It is an) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 405 Tm (initial foundation, not a complete workflow implementation. A production database migration history) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 394 Tm (is not present.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 376 Tm (1.3 Definitions) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 351 Tm (Term | Meaning) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 340 Tm (Work Order | Approved service work tracked from assignment through execution and completion.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 329 Tm (Assignment | Relationship recording a technician's responsibility for a Work Order and acceptance) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 318 Tm (state.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 307 Tm (Appointment | Scheduled time interval for assigned field work.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 296 Tm (Attachment | Image metadata and authenticated Cloudinary asset associated with work execution.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 285 Tm (Production-like | NODE_ENV=production, or Vercel Production/Preview as classified by VERCEL_ENV.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 267 Tm (2. Overall description) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 242 Tm (2.1 Product perspective) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 217 Tm (The backend is an independently deployable API. PostgreSQL and Prisma persist identity, service) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 206 Tm (catalog, requests, assignments, appointments, work execution, attachments, invoices, payments, and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 195 Tm (reviews. Optional or external integrations are Google Identity Services, Upstash Redis, Cloudinary,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 184 Tm (and Stripe Test Mode. Their configuration and mock-tested code do not prove provider availability.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 166 Tm (2.2 User classes) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 141 Tm (Role | Primary capabilities) Tj ET
+BT /F1 8 Tf 54 34 Td (Fieldora SRS  |  Page 1 of 6) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 5150 >>
+stream
+0.16 0.24 0.34 rg 54 756 504 1 re f
+BT /F2 8 Tf 54 770 Td (FIELDORA  |  SOFTWARE REQUIREMENTS SPECIFICATION) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 735 Tm (CUSTOMER | Register and authenticate, browse services, submit and track requests, view owned work) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 724 Tm (and invoices, pay eligible invoices, and submit feedback for eligible completed work.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 713 Tm (TECHNICIAN | Authenticate, view assigned work, accept assignments, view appointments, report work) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 702 Tm (progress, upload and manage permitted attachments, and complete eligible work.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 691 Tm (ADMIN | Manage users and technicians, catalog and service requests, approve or reject requests,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 680 Tm (assign technicians, schedule appointments, monitor work, manage invoices and payments, and moderate) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 669 Tm (reviews.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 651 Tm (Exactly these three roles are supported. Public registration creates CUSTOMER accounts. Technician) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 640 Tm (accounts are created through an ADMIN-protected onboarding operation.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 622 Tm (2.3 Operating environment and constraints) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 597 Tm (- Node.js 20.19 or newer, TypeScript strict mode, Express 5, and Prisma 6.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 586 Tm (- PostgreSQL is the intended relational database; no migration history is initialized yet.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 575 Tm (- Production-like deployments require independent access and refresh JWT secrets, shared Upstash) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 564 Tm (Redis configuration, and a dedicated rate-limit HMAC secret.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 553 Tm (- Stripe is restricted to Test Mode configuration by startup validation.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 542 Tm (- Cloudinary attachment operations use authenticated assets and constrained image uploads.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 531 Tm (- Vercel compatibility uses the exported Express application; src/server.ts owns local HTTP) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 520 Tm (listening.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 502 Tm (2.4 Assumptions and dependencies) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 477 Tm (The deployment operator supplies secure environment configuration, a compatible PostgreSQL database,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 466 Tm (and provider credentials where a feature is enabled. A configured URL does not prove database) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 455 Tm (connectivity. /health is a liveness response. /api/v1/ready currently checks application) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 444 Tm (configuration and explicitly reports database connectivity as not checked.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 426 Tm (3. Functional requirements) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 401 Tm (3.1 Identity and access) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 376 Tm (FR-AUTH-01: The system shall support email/password registration and login. Public registration) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 365 Tm (shall create a CUSTOMER only.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 354 Tm (FR-AUTH-02: Passwords shall be hashed with the existing Argon2id utility before persistence.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 343 Tm (FR-AUTH-03: The system shall issue short-lived access and refresh tokens with configured issuer,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 332 Tm (audience, and lifetimes. Refresh tokens shall be stored as digests and rotated on refresh.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 321 Tm (FR-AUTH-04: The system shall support Google ID-token verification against the configured client ID) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 310 Tm (when Google login is enabled.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 299 Tm (FR-AUTH-05: Protected operations shall enforce authentication, role, account state, and resource) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 288 Tm (ownership.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 277 Tm (FR-AUTH-06: Only ADMIN shall create TECHNICIAN accounts; the client shall not choose the role. User) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 266 Tm (and TechnicianProfile creation shall be atomic.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 255 Tm (FR-AUTH-07: Production-like startup shall require both distinct JWT secrets, each meeting the) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 244 Tm (configured minimum length.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 226 Tm (3.2 Service request and work lifecycle) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 201 Tm (FR-WORK-01: A CUSTOMER shall create a service request using a valid active service and an address) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 190 Tm (the customer owns. The server shall capture the service price/currency snapshot.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 179 Tm (FR-WORK-02: An ADMIN shall review, approve, or reject eligible requests. Approval shall atomically) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 168 Tm (create the Work Order and history records and shall prevent duplicate Work Orders.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 157 Tm (FR-WORK-03: An ADMIN shall assign an eligible technician to an eligible Work Order. The technician) Tj ET
+BT /F1 8 Tf 54 34 Td (Fieldora SRS  |  Page 2 of 6) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 10 0 R >>
+endobj
+10 0 obj
+<< /Length 5926 >>
+stream
+0.16 0.24 0.34 rg 54 756 504 1 re f
+BT /F2 8 Tf 54 770 Td (FIELDORA  |  SOFTWARE REQUIREMENTS SPECIFICATION) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 735 Tm (shall accept or reject a pending assignment according to the defined state transitions.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 724 Tm (FR-WORK-04: An ADMIN shall schedule an appointment for eligible accepted work. Application) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 713 Tm (transactions shall validate assignment and scheduling eligibility.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 702 Tm (FR-WORK-05: An assigned TECHNICIAN shall record arrival, start work, update progress, submit service) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 691 Tm (reports, and complete work only when business prerequisites are satisfied.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 680 Tm (FR-WORK-06: Customers and administrators shall access attachment metadata only within permitted Work) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 669 Tm (Order scope. Technicians shall upload and delete only within their authorized assignments.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 658 Tm (FR-WORK-07: Attachments shall accept one JPEG, PNG, or WEBP image up to 5 MiB; upload validation) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 647 Tm (shall include content-signature checks. Assets shall use authenticated Cloudinary delivery.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 636 Tm (FR-WORK-08: Work completion shall preserve consistent Work Order, assignment, appointment, and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 625 Tm (status-history transitions within a database transaction.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 607 Tm (3.3 Invoices, payments, and feedback) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 582 Tm (FR-PAY-01: Eligible completed work shall support invoice creation from persisted historical pricing) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 571 Tm (and currency.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 560 Tm (FR-PAY-02: Customers shall initiate checkout only for eligible invoices and the server shall) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 549 Tm (calculate the outstanding amount. Payment reservations shall use serializable transaction and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 538 Tm (idempotency behavior.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 527 Tm (FR-PAY-03: Stripe webhook processing shall use the exact raw request body and verify the) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 516 Tm (stripe-signature using the configured signing secret. The webhook shall not require Bearer) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 505 Tm (authentication.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 494 Tm (FR-PAY-04: The webhook shall process only explicitly handled event types and shall preserve) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 483 Tm (payment/invoice state invariants.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 472 Tm (FR-REV-01: A customer shall submit no more than one review for an eligible completed Work Order.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 461 Tm (Reviews shall remain unpublished until administrator moderation.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 443 Tm (3.4 Customer addresses, audit logs, notifications, and analytics) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 418 Tm (FR-ADDR-01: A CUSTOMER shall create, list, view, update, and soft-delete only their own addresses.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 407 Tm (Default address selection shall be updated atomically in a serializable transaction.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 396 Tm (FR-AUDIT-01: Only ADMIN shall list and retrieve audit logs, with filtering, date ranges, pagination,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 385 Tm (and sorting. Sensitive metadata fields shall be recursively redacted before persistence and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 374 Tm (serialization. Domain mutations across users/technicians, service requests, scheduling, work) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 363 Tm (execution, invoices, Stripe payments, reviews, and addresses shall record post-commit audit events) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 352 Tm (without failing the primary operation.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 341 Tm (FR-NOTIF-01: Authenticated users \(CUSTOMER, TECHNICIAN, ADMIN\) shall list, view, mark read \(single) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 330 Tm (or all\), and delete only their own in-app notifications. ADMIN shall additionally manage) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 319 Tm (notifications across users. Workflow notifications shall be deduplicated via eventKey and isolated) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 308 Tm (from primary business operation failures.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 297 Tm (FR-REP-01: ADMIN shall access dashboard overview, revenue, service, technician, customer, review,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 286 Tm (and operational analytics. CUSTOMER and TECHNICIAN shall access strictly their own summary reports.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 275 Tm (Revenue analytics shall aggregate successful Stripe payments \(provider = "STRIPE", status =) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 264 Tm ("SUCCEEDED"\) grouped by ISO 4217 currency. Date ranges shall be validated and capped at 366 days.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 246 Tm (3.5 API and operational behavior) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 221 Tm (FR-API-01: Request bodies, parameters, and queries shall be validated with strict or allowlisted) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 210 Tm (schemas and documented in OpenAPI.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 199 Tm (FR-API-02: API success and failure responses shall follow the shared response envelope. Validation) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 188 Tm (and business failures shall use appropriate HTTP status codes and stable error codes.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 177 Tm (FR-API-03: Authentication, registration, Google login, refresh, password change, Google linking, and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 166 Tm (general API requests shall use their configured independent rate-limit policies. Production-like) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 155 Tm (policies shall use shared Upstash storage; store errors shall fail closed with a generic 503) Tj ET
+BT /F1 8 Tf 54 34 Td (Fieldora SRS  |  Page 3 of 6) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 4470 >>
+stream
+0.16 0.24 0.34 rg 54 756 504 1 re f
+BT /F2 8 Tf 54 770 Td (FIELDORA  |  SOFTWARE REQUIREMENTS SPECIFICATION) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 735 Tm (response.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 724 Tm (FR-API-04: Rate-limit identifiers shall be HMAC-derived before storage. Trusted forwarded IP) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 713 Tm (resolution shall be enabled only by explicit Vercel proxy configuration.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 702 Tm (FR-API-05: /health shall report process liveness. /api/v1/ready shall report configuration readiness) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 691 Tm (without implying database connectivity.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 673 Tm (4. External interface requirements) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 648 Tm (4.1 HTTP API) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 623 Tm (The API is JSON over HTTP\(S\), with versioned operations under /api/v1. Multipart image upload is) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 612 Tm (limited to the documented technician attachment endpoint. Stripe webhooks use POST) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 601 Tm (/api/v1/payments/stripe/webhook and an unparsed raw JSON body for signature verification. OpenAPI) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 590 Tm (JSON and Swagger UI are served only when enabled by deployment policy or an explicit configuration) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 579 Tm (override.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 561 Tm (4.2 Data interfaces) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 536 Tm (Prisma models define relational persistence and standard foreign keys. Custom partial indexes,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 525 Tm (exclusion constraints, and checks require reviewed PostgreSQL SQL migrations. Cross-table ownership) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 514 Tm (invariants that are not represented as database constraints remain enforced by application services) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 503 Tm (until an approved database design addresses them.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 485 Tm (4.3 Provider interfaces) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 460 Tm (- Google: backend verifies Google ID tokens; the client obtains an ID token through the configured) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 449 Tm (Google client.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 438 Tm (- Upstash: Redis REST URL and token are used by production-like rate limiting.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 427 Tm (- Cloudinary: authenticated upload, deletion, and short-lived private delivery URLs are used for) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 416 Tm (attachment storage.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 405 Tm (- Stripe: Test Mode Checkout and signed webhook events are supported by application integration) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 394 Tm (code.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 376 Tm (Provider connectivity, credentials, deployment callback configuration, and live event behavior) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 365 Tm (require separate authorized verification.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 347 Tm (5. Security and privacy requirements) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 322 Tm (- Passwords and token secrets shall not be returned in API responses.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 311 Tm (- Refresh cookies shall be HttpOnly and Secure in Production and Preview; SameSite shall follow) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 300 Tm (validated configuration.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 289 Tm (- Production-like deployments shall not use in-memory rate limiting.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 278 Tm (- Sensitive IP/user identifiers shall not appear raw in Redis keys.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 267 Tm (- Provider failures shall return generic client-facing errors; logs shall exclude query strings and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 256 Tm (raw error details.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 245 Tm (- Upload permissions shall be checked before multipart parsing and again at the service boundary) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 234 Tm (where required.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 223 Tm (- Stripe webhook signatures shall be checked against the raw body before accepting events.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 212 Tm (- .env and deployment secrets shall remain outside tracked documentation and examples.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 201 Tm (- Resource access shall be scoped by authenticated identity and role, with ownership checks for) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 190 Tm (customer and technician data.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 172 Tm (6. Data and state requirements) Tj ET
+BT /F1 8 Tf 54 34 Td (Fieldora SRS  |  Page 4 of 6) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 14 0 R >>
+endobj
+14 0 obj
+<< /Length 5431 >>
+stream
+0.16 0.24 0.34 rg 54 756 504 1 re f
+BT /F2 8 Tf 54 770 Td (FIELDORA  |  SOFTWARE REQUIREMENTS SPECIFICATION) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 735 Tm (The Prisma schema is the intended logical data model. It includes users and role profiles, catalog) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 724 Tm (records, addresses, service requests, Work Orders, status history, assignments, availability,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 713 Tm (appointments, reports, attachments, invoices and lines, payments, reviews, refresh tokens, and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 702 Tm (related audit records. Monetary values use Prisma Decimal precision. Database constraint drafts) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 691 Tm (include active-assignment uniqueness, appointment overlap exclusion, rating and nonnegative amount) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 680 Tm (checks, and active payment uniqueness. These drafts are not proof that constraints exist in a live) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 669 Tm (database.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 651 Tm (Service states shall be changed only through validated transitions in the corresponding services.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 640 Tm (Transactions shall group dependent writes for approval, assignment/scheduling, payment reservation,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 629 Tm (and work completion where implemented. External Cloudinary operations cannot be part of a PostgreSQL) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 618 Tm (transaction; cleanup failure and resulting reconciliation needs are documented by the work-execution) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 607 Tm (module.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 589 Tm (7. Quality requirements) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 564 Tm (- Reliability: Database-backed operations shall use transactions and bounded retry handling for) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 553 Tm (supported serialization conflicts.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 542 Tm (- Security: Strict input validation, role authorization, ownership checks, secure token handling,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 531 Tm (webhook signature verification, and fail-closed production rate limiting are required.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 520 Tm (- Performance: List operations shall be paginated with bounded page sizes and allowlisted) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 509 Tm (sorting/filtering.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 498 Tm (- Maintainability: TypeScript strict mode, module-level service/controller/route separation, shared) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 487 Tm (response helpers, and automated tests are required.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 476 Tm (- Observability: Request IDs and sanitized structured logs shall be available without recording) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 465 Tm (query strings or raw secrets/provider errors.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 454 Tm (- Compatibility: OpenAPI must match the runtime route, validation, authentication, response, and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 443 Tm (error contract.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 432 Tm (- Availability: Vercel serverless instances shall avoid process-local production rate limits and) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 421 Tm (application-startup database connections.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 410 Tm (- Accessibility and responsive UI: These apply to the planned frontend but cannot be verified until) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 399 Tm (that frontend exists.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 381 Tm (8. Acceptance and verification) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 356 Tm (The backend has automated unit, service, middleware, route, and OpenAPI tests. Tests using fake) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 345 Tm (Prisma state or mocked Cloudinary/Stripe adapters are not real database or provider integration) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 334 Tm (tests. Full-stack acceptance requires the separately implemented frontend, an authorized test) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 323 Tm (database, Stripe Test Mode verification, Google OAuth configuration, and provider-specific smoke) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 312 Tm (tests.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 294 Tm (Current migration acceptance is blocked: Prisma Client 6.19.0 is installed, but the matching local) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 283 Tm (Prisma schema-engine binary required by the installed CLI is unavailable. A prior CLI version check) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 272 Tm (attempted to request a checksum and failed before downloading any resource. No baseline was) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 261 Tm (generated, no SQL was run, and no database was contacted. The migration baseline must be generated) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 250 Tm (and reviewed in a controlled environment containing the exact matching engine.) Tj ET
+BT /F2 12 Tf 1 0 0 1 54 232 Tm (9. Traceability summary) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 207 Tm (Requirement group | Primary implementation area | Verification status) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 196 Tm (Identity and access | src/modules/auth, src/modules/users, middleware | Automated tests present;) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 185 Tm (external Google flow requires separate live configuration test.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 174 Tm (Work lifecycle | service requests, scheduling, work execution modules | Service and route tests) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 163 Tm (present; PostgreSQL concurrency constraints require migrations.) Tj ET
+BT /F1 8 Tf 54 34 Td (Fieldora SRS  |  Page 5 of 6) Tj ET
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 16 0 R >>
+endobj
+16 0 obj
+<< /Length 2062 >>
+stream
+0.16 0.24 0.34 rg 54 756 504 1 re f
+BT /F2 8 Tf 54 770 Td (FIELDORA  |  SOFTWARE REQUIREMENTS SPECIFICATION) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 735 Tm (Attachments | src/modules/work-execution, src/lib/cloudinary.ts | Mocked adapter and service/route) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 724 Tm (tests; live provider test is separate.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 713 Tm (Invoice/payment | src/modules/invoices, src/modules/payments | Automated mocked tests; Stripe Test) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 702 Tm (Mode requires authorized provider verification.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 691 Tm (Customer addresses | src/modules/addresses | Automated unit, transaction, and route tests present.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 680 Tm (Audit logs | src/modules/audit | Read API, post-commit integration, redaction, and route tests) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 669 Tm (present.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 658 Tm (Notifications | src/modules/notifications | CRUD, read-state, deduplication, workflow integration,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 647 Tm (and route tests present.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 636 Tm (Reports & Analytics | src/modules/reports | Admin/customer/technician report aggregation,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 625 Tm (date-range, RBAC, and OpenAPI tests present.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 614 Tm (API contract | src/openapi, shared validation and response helpers | OpenAPI 3.1.0 \(116 operations,) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 603 Tm (97 paths\), integration, and contract tests present.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 592 Tm (Database deployment | prisma/schema.prisma, SQL drafts | Migration history absent; offline baseline) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 581 Tm (blocked by missing engine.) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 570 Tm (Frontend | sibling fieldora-frontend workspace | Initial Next.js pages and role workspaces created;) Tj ET
+BT /F1 8.5 Tf 1 0 0 1 54 559 Tm (package installation, frontend build, and workflow completion remain outstanding.) Tj ET
+BT /F1 8 Tf 54 34 Td (Fieldora SRS  |  Page 6 of 6) Tj ET
+endstream
+endobj
+xref
+0 17
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000148 00000 n 
+0000000218 00000 n 
+0000000293 00000 n 
+0000000429 00000 n 
+0000004844 00000 n 
+0000004980 00000 n 
+0000010182 00000 n 
+0000010319 00000 n 
+0000016298 00000 n 
+0000016436 00000 n 
+0000020959 00000 n 
+0000021097 00000 n 
+0000026581 00000 n 
+0000026719 00000 n 
+trailer
+<< /Size 17 /Root 1 0 R >>
+startxref
+28834
+%%EOF
