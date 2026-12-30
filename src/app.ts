@@ -1,7 +1,7 @@
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
-import { default as helmet } from "helmet";
+import * as helmetModule from "helmet";
 import { env, normalizeHttpOrigin } from "./config/env.js";
 import { logger } from "./lib/logger.js";
 import { errorHandler } from "./middleware/error-handler.js";
@@ -42,6 +42,7 @@ app.use((request, response, next) => {
   next();
 });
 
+const helmet = helmetModule.default;
 app.use(helmet());
 app.use(
   cors({
