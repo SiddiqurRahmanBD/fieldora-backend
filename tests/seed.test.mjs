@@ -4,17 +4,22 @@ import {
   defaultCategories,
   defaultServices,
   parseSeedAdminConfig,
+  parseSeedConfig,
   runSeed,
 } from "../dist/scripts/seed.js";
 
 function createMockSeedPrisma() {
   const users = new Map();
+  const customerProfiles = new Map();
+  const technicianProfiles = new Map();
   const categories = new Map();
   const services = new Map();
   let seq = 0;
 
   return {
     users,
+    customerProfiles,
+    technicianProfiles,
     categories,
     services,
     user: {
@@ -25,6 +30,26 @@ function createMockSeedPrisma() {
         const created = { id: `user-${seq}`, ...args.create };
         users.set(created.email, created);
         return { id: created.id, email: created.email, role: created.role };
+      },
+    },
+    customerProfile: {
+      async upsert(args) {
+        const existing = customerProfiles.get(args.where.userId);
+        if (existing) return { id: existing.id };
+        seq += 1;
+        const created = { id: `cust-${seq}`, ...args.create };
+        customerProfiles.set(created.userId, created);
+        return { id: created.id };
+      },
+    },
+    technicianProfile: {
+      async upsert(args) {
+        const existing = technicianProfiles.get(args.where.userId);
+        if (existing) return { id: existing.id };
+        seq += 1;
+        const created = { id: `tech-${seq}`, ...args.create };
+        technicianProfiles.set(created.userId, created);
+        return { id: created.id };
       },
     },
     serviceCategory: {
@@ -117,4 +142,41 @@ test("runSeed hashes admin password, seeds reference data, and is idempotent", a
     prisma.users.get("demo.admin@fieldora.local").passwordHash,
     "argon2id:StrongPassword123!",
   );
+});
+
+test("parseSeedConfig and runSeed seed ADMIN, TECHNICIAN, and CUSTOMER profiles idempotently", async () => {
+  const prisma = createMockSeedPrisma();
+  const config = parseSeedConfig({
+    SEED_ADMIN_EMAIL: "demo.admin@fieldora.local",
+    SEED_ADMIN_PASSWORD: "StrongPassword123!",
+    SEED_TECHNICIAN_EMAIL: "demo.tech@fieldora.local",
+    SEED_TECHNICIAN_PASSWORD: "StrongPassword123!",
+    SEED_CUSTOMER_EMAIL: "demo.customer@fieldora.local",
+    SEED_CUSTOMER_PASSWORD: "StrongPassword123!",
+  });
+
+  const first = await runSeed(
+    {
+      prisma,
+      hashPassword: async (password) => `argon2id:${password}`,
+    },
+    config,
+  );
+  assert.equal(first.admin.role, "ADMIN");
+  assert.equal(first.technician?.role, "TECHNICIAN");
+  assert.equal(first.customer?.role, "CUSTOMER");
+  assert.equal(prisma.users.size, 3);
+  assert.equal(prisma.technicianProfiles.size, 1);
+  assert.equal(prisma.customerProfiles.size, 1);
+
+  await runSeed(
+    {
+      prisma,
+      hashPassword: async () => "should-not-overwrite",
+    },
+    config,
+  );
+  assert.equal(prisma.users.size, 3);
+  assert.equal(prisma.technicianProfiles.size, 1);
+  assert.equal(prisma.customerProfiles.size, 1);
 });
