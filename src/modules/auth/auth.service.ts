@@ -198,6 +198,9 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
         if (linkedUser.status !== "ACTIVE" || linkedUser.deletedAt !== null) {
           throw inactiveAccountError();
         }
+        if (linkedUser.role !== "CUSTOMER") {
+          throw googleCustomerOnlyError();
+        }
         return issueSession(prisma, safeAuthenticatedUser(linkedUser));
       }
 
@@ -481,6 +484,14 @@ function invalidRefreshTokenError(): AppError {
 
 function inactiveAccountError(): AppError {
   return new AppError("This account cannot sign in.", 401, "ACCOUNT_INACTIVE");
+}
+
+function googleCustomerOnlyError(): AppError {
+  return new AppError(
+    "Google sign-in is only available for customer accounts.",
+    403,
+    "GOOGLE_LOGIN_CUSTOMER_ONLY",
+  );
 }
 
 function googleLinkRequiredError(): AppError {

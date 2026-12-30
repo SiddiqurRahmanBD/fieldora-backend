@@ -1288,9 +1288,27 @@ test("Google login rejects suspended and inactive linked accounts", async () => 
   }
 });
 
-test("Google login preserves CUSTOMER, TECHNICIAN, and ADMIN roles for linked identities", async () => {
-  for (const role of ["CUSTOMER", "TECHNICIAN", "ADMIN"]) {
-    const { service } = createGoogleAuthHarness({
+test("Google login allows linked CUSTOMER and rejects linked TECHNICIAN and ADMIN", async () => {
+  const customerHarness = createGoogleAuthHarness({
+    linkedUser: {
+      id: "linked-customer",
+      email: "john@example.com",
+      firstName: "John",
+      lastName: "Doe",
+      role: "CUSTOMER",
+      status: "ACTIVE",
+      deletedAt: null,
+      googleSubject: "google-subject-123",
+    },
+  });
+  const customerResult = await customerHarness.service.googleLogin("verified-google-id-token");
+  assert.equal(customerResult.user.role, "CUSTOMER");
+  assert.equal(typeof customerResult.accessToken, "string");
+  assert.equal(typeof customerResult.refreshToken, "string");
+  assert.ok(customerHarness.state.storedRefreshToken);
+
+  for (const role of ["TECHNICIAN", "ADMIN"]) {
+    const { service, state } = createGoogleAuthHarness({
       linkedUser: {
         id: `linked-${role.toLowerCase()}`,
         email: "john@example.com",
@@ -1302,8 +1320,14 @@ test("Google login preserves CUSTOMER, TECHNICIAN, and ADMIN roles for linked id
         googleSubject: "google-subject-123",
       },
     });
-    const result = await service.googleLogin("verified-google-id-token");
-    assert.equal(result.user.role, role);
+    await assert.rejects(
+      service.googleLogin("verified-google-id-token"),
+      (error) =>
+        error instanceof AppError &&
+        error.statusCode === 403 &&
+        error.code === "GOOGLE_LOGIN_CUSTOMER_ONLY",
+    );
+    assert.equal(state.storedRefreshToken, undefined);
   }
 });
 
