@@ -32,6 +32,10 @@ const environmentSchema = z
     VERCEL: z.string().optional(),
     VERCEL_ENV: z.enum(["production", "preview", "development"]).optional(),
     OPENAPI_DOCS_ENABLED: z.enum(["true", "false"]).optional(),
+    DEMO_LOGIN_ENABLED: z.enum(["true", "false"]).default("false"),
+    SEED_ADMIN_EMAIL: optionalNonEmptyString,
+    SEED_TECHNICIAN_EMAIL: optionalNonEmptyString,
+    SEED_CUSTOMER_EMAIL: optionalNonEmptyString,
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
     DATABASE_URL: optionalNonEmptyString,
     JWT_ACCESS_SECRET: z.preprocess(
@@ -328,6 +332,7 @@ const openApiDocsEnabled = isOpenApiDocsEnabled(parsedEnvironment);
 export const env = Object.freeze({
   ...parsedEnvironment,
   OPENAPI_DOCS_ENABLED: openApiDocsEnabled,
+  DEMO_LOGIN_ENABLED: parsedEnvironment.DEMO_LOGIN_ENABLED === "true",
   CLIENT_ORIGINS: clientOrigins,
 });
 

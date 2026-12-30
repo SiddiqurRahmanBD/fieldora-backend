@@ -26,7 +26,9 @@
     "titleBar.activeBackground": "#43b180",
     "titleBar.activeForeground": "#15202b",
     "titleBar.inactiveBackground": "#43b18099",
-    "titleBar.inactiveForeground": "#15202b99"
+    "titleBar.inactiveForeground": "#15202b99",
+    "modernActivityBarItem.activeForeground": "#15202b"
   },
-  "peacock.color": "#43b180"
+  "peacock.color": "#43b180",
+  "prisma.pinToPrisma6": true
 }

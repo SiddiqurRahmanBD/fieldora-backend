@@ -7,9 +7,11 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
+
 
 enum UserRole {
   CUSTOMER
@@ -617,16 +619,3 @@ model AuditLog {
   @@index([requestId])
 }
 
-// Custom SQL migration requirements (intentionally not implemented here):
-// - Partial unique index: one non-deleted default Address per customer.
-// - Partial unique index: at most one active Assignment per WorkOrder.
-// - Exclusion constraint for overlapping active Appointments per technician,
-//   using a timestamp range and the PostgreSQL btree_gist extension.
-// - CHECK constraints: Review.rating BETWEEN 1 AND 5; positive monetary
-//   amounts and valid InvoiceLine quantity; availability day/minute ranges.
-// Application validation must also ensure Address and ServiceRequest belong
-// to WorkOrder.customerId, Invoice.customerProfileId matches its WorkOrder,
-// Payment.customerProfileId matches its Invoice, and an Appointment's
-// technician and WorkOrder match its referenced Assignment. These are
-// cross-table consistency checks not expressed by the independent FKs above.
-// Enforce status transitions and payment ownership in application services.
