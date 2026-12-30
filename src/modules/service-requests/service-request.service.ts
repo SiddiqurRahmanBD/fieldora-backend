@@ -68,7 +68,76 @@ const workOrderSummarySelect = {
   agreedPrice: true,
   currency: true,
   status: true,
+  scheduledStart: true,
+  scheduledEnd: true,
+  startedAt: true,
+  completedAt: true,
+  cancelledAt: true,
   createdAt: true,
+  assignments: {
+    select: {
+      id: true,
+      status: true,
+      assignedAt: true,
+      respondedAt: true,
+      completedAt: true,
+      endedAt: true,
+      technician: {
+        select: {
+          id: true,
+          user: { select: { firstName: true, lastName: true, email: true } },
+        },
+      },
+    },
+    orderBy: [{ assignedAt: "desc" }, { id: "asc" }],
+  },
+  appointments: {
+    select: {
+      id: true,
+      startsAt: true,
+      endsAt: true,
+      status: true,
+      cancelledAt: true,
+    },
+    orderBy: [{ startsAt: "desc" }, { id: "asc" }],
+  },
+  statusHistory: {
+    select: {
+      toStatus: true,
+      metadata: true,
+      createdAt: true,
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  },
+  invoice: {
+    select: {
+      id: true,
+      status: true,
+      total: true,
+      currency: true,
+      issuedAt: true,
+      paidAt: true,
+      payments: {
+        select: {
+          id: true,
+          status: true,
+          amount: true,
+          currency: true,
+          paidAt: true,
+          createdAt: true,
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      },
+    },
+  },
+  review: {
+    select: {
+      id: true,
+      rating: true,
+      isPublished: true,
+      createdAt: true,
+    },
+  },
 } satisfies Prisma.WorkOrderSelect;
 
 const customerRequestSelect = {

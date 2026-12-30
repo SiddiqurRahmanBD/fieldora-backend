@@ -18,6 +18,8 @@ import {
 import type {
   adminAppointmentQuerySchema,
   adminAssignmentQuerySchema,
+  adminGlobalAppointmentQuerySchema,
+  cancelAppointmentSchema,
   cancelWorkOrderSchema,
   createAppointmentSchema,
   createAssignmentSchema,
@@ -26,6 +28,7 @@ import type {
   technicianAppointmentQuerySchema,
   technicianAssignmentQuerySchema,
   technicianDiscoveryQuerySchema,
+  unassignAssignmentSchema,
 } from "./scheduling.schemas.js";
 import {
   MAX_APPOINTMENT_DURATION_HOURS,
@@ -36,6 +39,7 @@ import {
 type SchedulingPrisma = Pick<
   PrismaClient,
   | "technicianProfile"
+  | "technicianAvailability"
   | "assignment"
   | "appointment"
   | "workOrder"
@@ -47,12 +51,15 @@ type SchedulingPrisma = Pick<
 type DiscoveryQuery = z.output<typeof technicianDiscoveryQuerySchema>;
 type AssignmentInput = z.output<typeof createAssignmentSchema>;
 type ReassignmentInput = z.output<typeof reassignAssignmentSchema>;
+type UnassignmentInput = z.output<typeof unassignAssignmentSchema>;
 type AppointmentInput = z.output<typeof createAppointmentSchema>;
 type AppointmentReschedule = z.output<typeof rescheduleAppointmentSchema>;
 type AssignmentQuery = z.output<typeof technicianAssignmentQuerySchema>;
 type AppointmentQuery = z.output<typeof technicianAppointmentQuerySchema>;
 type AdminAssignmentQuery = z.output<typeof adminAssignmentQuerySchema>;
 type AdminAppointmentQuery = z.output<typeof adminAppointmentQuerySchema>;
+type AdminGlobalAppointmentQuery = z.output<typeof adminGlobalAppointmentQuerySchema>;
+type CancelAppointmentInput = z.output<typeof cancelAppointmentSchema>;
 type CancelWorkOrderInput = z.output<typeof cancelWorkOrderSchema>;
 type TechnicianAvailability = z.output<typeof technicianAvailabilitySchema>;
 
@@ -136,6 +143,41 @@ const appointmentSelect = {
   createdAt: true,
   workOrder: {
     select: { id: true, workOrderNumber: true, serviceNameSnapshot: true, status: true },
+  },
+  assignment: { select: { id: true, status: true } },
+} satisfies Prisma.AppointmentSelect;
+
+const adminAppointmentDetailSelect = {
+  id: true,
+  workOrderId: true,
+  assignmentId: true,
+  technicianProfileId: true,
+  startsAt: true,
+  endsAt: true,
+  status: true,
+  notes: true,
+  cancelledAt: true,
+  cancellationReason: true,
+  createdAt: true,
+  workOrder: {
+    select: {
+      id: true,
+      serviceNameSnapshot: true,
+      status: true,
+      addressSnapshot: true,
+      customer: {
+        select: {
+          id: true,
+          user: { select: { firstName: true, lastName: true, email: true } },
+        },
+      },
+    },
+  },
+  technician: {
+    select: {
+      id: true,
+      user: { select: { firstName: true, lastName: true, email: true } },
+    },
   },
   assignment: { select: { id: true, status: true } },
 } satisfies Prisma.AppointmentSelect;
@@ -609,6 +651,183 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
       parseAvailabilityWindows(technician.availability);
       return { technicianProfileId: technician.id, availability: technician.availability };
     },
+    async createTechnicianAvailability(technicianProfileId: string, input: TechnicianAvailability) {
+      const prisma = dependencies.getPrismaClient();
+      const technician = await prisma.technicianProfile.findFirst({
+        where: {
+          id: technicianProfileId,
+          deletedAt: null,
+          user: { is: { role: "TECHNICIAN", status: "ACTIVE", deletedAt: null } },
+        },
+        select: {
+          id: true,
+          availability: {
+            select: {
+              id: true,
+              dayOfWeek: true,
+              startMinute: true,
+              endMinute: true,
+              timezone: true,
+            },
+          },
+        },
+      });
+      if (!technician) throw notFound("technician");
+
+      const duplicate = technician.availability.some(
+        (existing) =>
+          existing.dayOfWeek === input.dayOfWeek &&
+          existing.timezone === input.timezone &&
+          existing.startMinute === input.startMinute &&
+          existing.endMinute === input.endMinute,
+      );
+      if (duplicate) {
+        throw conflict(
+          "An identical availability window already exists for this technician.",
+          "TECHNICIAN_AVAILABILITY_DUPLICATE",
+        );
+      }
+
+      const overlapping = technician.availability.some(
+        (existing) =>
+          existing.dayOfWeek === input.dayOfWeek &&
+          existing.timezone === input.timezone &&
+          input.startMinute < existing.endMinute &&
+          input.endMinute > existing.startMinute,
+      );
+      if (overlapping) {
+        throw conflict(
+          "The availability window overlaps an existing window for this technician.",
+          "TECHNICIAN_AVAILABILITY_OVERLAP",
+        );
+      }
+
+      return prisma.technicianAvailability.create({
+        data: {
+          technicianProfileId: technician.id,
+          dayOfWeek: input.dayOfWeek,
+          startMinute: input.startMinute,
+          endMinute: input.endMinute,
+          timezone: input.timezone,
+        },
+        select: {
+          id: true,
+          technicianProfileId: true,
+          dayOfWeek: true,
+          startMinute: true,
+          endMinute: true,
+          timezone: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+    },
+    async updateTechnicianAvailability(
+      technicianProfileId: string,
+      availabilityId: string,
+      input: TechnicianAvailability,
+    ) {
+      const prisma = dependencies.getPrismaClient();
+      const technician = await prisma.technicianProfile.findFirst({
+        where: {
+          id: technicianProfileId,
+          deletedAt: null,
+          user: { is: { role: "TECHNICIAN", status: "ACTIVE", deletedAt: null } },
+        },
+        select: {
+          id: true,
+          availability: {
+            select: {
+              id: true,
+              dayOfWeek: true,
+              startMinute: true,
+              endMinute: true,
+              timezone: true,
+            },
+          },
+        },
+      });
+      if (!technician) throw notFound("technician");
+
+      const current = technician.availability.find((row) => row.id === availabilityId);
+      if (!current) {
+        throw new AppError(
+          "Availability window was not found.",
+          404,
+          "TECHNICIAN_AVAILABILITY_NOT_FOUND",
+        );
+      }
+
+      const others = technician.availability.filter((row) => row.id !== availabilityId);
+      const duplicate = others.some(
+        (existing) =>
+          existing.dayOfWeek === input.dayOfWeek &&
+          existing.timezone === input.timezone &&
+          existing.startMinute === input.startMinute &&
+          existing.endMinute === input.endMinute,
+      );
+      if (duplicate) {
+        throw conflict(
+          "An identical availability window already exists for this technician.",
+          "TECHNICIAN_AVAILABILITY_DUPLICATE",
+        );
+      }
+
+      const overlapping = others.some(
+        (existing) =>
+          existing.dayOfWeek === input.dayOfWeek &&
+          existing.timezone === input.timezone &&
+          input.startMinute < existing.endMinute &&
+          input.endMinute > existing.startMinute,
+      );
+      if (overlapping) {
+        throw conflict(
+          "The availability window overlaps an existing window for this technician.",
+          "TECHNICIAN_AVAILABILITY_OVERLAP",
+        );
+      }
+
+      return prisma.technicianAvailability.update({
+        where: { id: availabilityId },
+        data: {
+          dayOfWeek: input.dayOfWeek,
+          startMinute: input.startMinute,
+          endMinute: input.endMinute,
+          timezone: input.timezone,
+        },
+        select: {
+          id: true,
+          technicianProfileId: true,
+          dayOfWeek: true,
+          startMinute: true,
+          endMinute: true,
+          timezone: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+    },
+    async deleteTechnicianAvailability(technicianProfileId: string, availabilityId: string) {
+      const prisma = dependencies.getPrismaClient();
+      const deleted = await prisma.technicianAvailability.deleteMany({
+        where: {
+          id: availabilityId,
+          technicianProfileId,
+          technician: {
+            deletedAt: null,
+            user: { is: { role: "TECHNICIAN", status: "ACTIVE", deletedAt: null } },
+          },
+        },
+      });
+      if (deleted.count !== 1) {
+        throw new AppError(
+          "Availability window was not found.",
+          404,
+          "TECHNICIAN_AVAILABILITY_NOT_FOUND",
+        );
+      }
+      return { id: availabilityId, technicianProfileId, deleted: true };
+    },
     async createAssignment(
       workOrderId: string,
       adminUserId: string,
@@ -893,6 +1112,154 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
         }
         throw error;
       }
+    },
+    async unassignAssignment(
+      assignmentId: string,
+      adminUserId: string,
+      input: UnassignmentInput,
+      auditContext?: AuditContext,
+    ) {
+      const prisma = dependencies.getPrismaClient();
+      const outcome = await withSerializableRetry(prisma, async (transaction) => {
+        const assignment = await transaction.assignment.findFirst({
+          where: { id: assignmentId },
+          select: {
+            ...assignmentAdminSelect,
+            workOrder: {
+              select: {
+                id: true,
+                workOrderNumber: true,
+                status: true,
+                serviceNameSnapshot: true,
+                deletedAt: true,
+              },
+            },
+          },
+        });
+        if (!assignment || assignment.workOrder.deletedAt !== null) {
+          throw notFound("assignment");
+        }
+        if (
+          !activeAssignmentStatuses.includes(
+            assignment.status as (typeof activeAssignmentStatuses)[number],
+          )
+        ) {
+          throw conflict(
+            "Only active pending or accepted assignments can be removed.",
+            "ASSIGNMENT_NOT_REMOVABLE",
+          );
+        }
+        if (
+          !schedulableWorkOrderStatuses.includes(
+            assignment.workOrder.status as (typeof schedulableWorkOrderStatuses)[number],
+          )
+        ) {
+          throw conflict(
+            "Assignments cannot be removed when work is in progress, completed, or cancelled.",
+            "INVALID_WORK_ORDER_TRANSITION",
+          );
+        }
+
+        const activeAppointments = await transaction.appointment.findMany({
+          where: {
+            assignmentId,
+            status: { in: [...activeAppointmentStatuses] },
+          },
+          select: { id: true, status: true },
+        });
+        if (activeAppointments.some((appointment) => appointment.status === "IN_PROGRESS")) {
+          throw conflict(
+            "An in-progress appointment prevents removing this assignment.",
+            "APPOINTMENT_IN_PROGRESS",
+          );
+        }
+
+        const now = new Date();
+        if (activeAppointments.length > 0) {
+          await transaction.appointment.updateMany({
+            where: { id: { in: activeAppointments.map((appointment) => appointment.id) } },
+            data: {
+              status: "CANCELLED",
+              cancelledAt: now,
+              cancellationReason: input.note ?? "Technician unassigned by administrator.",
+            },
+          });
+        }
+        const ended = await transaction.assignment.updateMany({
+          where: { id: assignmentId, status: { in: [...activeAssignmentStatuses] } },
+          data: { status: "CANCELLED", endedAt: now },
+        });
+        if (ended.count !== 1) {
+          throw conflict("The assignment changed concurrently.", "ASSIGNMENT_CONFLICT");
+        }
+        const updated = await transaction.assignment.findUnique({
+          where: { id: assignmentId },
+          select: assignmentAdminSelect,
+        });
+        if (!updated) throw notFound("assignment");
+        return {
+          updated,
+          previousStatus: assignment.status,
+          workOrderId: assignment.workOrderId,
+          technicianProfileId: assignment.technicianProfileId,
+          cancelledAppointmentIds: activeAppointments.map((appointment) => appointment.id),
+        };
+      });
+
+      const actorId = auditContext?.actorId ?? adminUserId;
+      await auditLogger.log(
+        {
+          actorId,
+          action: "ASSIGNMENT_UNASSIGNED",
+          entityType: "Assignment",
+          entityId: assignmentId,
+          metadata: {
+            workOrderId: outcome.workOrderId,
+            technicianProfileId: outcome.technicianProfileId,
+            previousStatus: outcome.previousStatus,
+            note: input.note ?? null,
+            cancelledAppointmentsCount: outcome.cancelledAppointmentIds.length,
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+      for (const appointmentId of outcome.cancelledAppointmentIds) {
+        await auditLogger.log(
+          {
+            actorId,
+            action: "APPOINTMENT_CANCELLED",
+            entityType: "Appointment",
+            entityId: appointmentId,
+            metadata: {
+              workOrderId: outcome.workOrderId,
+              reason: "assignment_unassigned",
+            },
+            requestId: auditContext?.requestId ?? null,
+            ipAddress: auditContext?.ipAddress ?? null,
+          },
+          prisma,
+        );
+      }
+
+      const techUserId =
+        outcome.updated.technician?.user?.id ??
+        (await resolveTechnicianUserId(prisma, outcome.technicianProfileId));
+      if (techUserId) {
+        await notificationWriter.notify(
+          {
+            userId: techUserId,
+            type: "ASSIGNMENT",
+            title: "Assignment removed",
+            body: "An administrator removed you from a work order assignment.",
+            eventKey: `ASSIGNMENT_UNASSIGNED:${assignmentId}`,
+            data: { workOrderId: outcome.workOrderId, assignmentId },
+          },
+          prisma,
+        );
+      }
+      return outcome.updated;
     },
     async listMyAssignments(userId: string, query: AssignmentQuery) {
       const technicianProfileId = await profileForUser(dependencies.getPrismaClient(), userId);
@@ -1367,6 +1734,249 @@ export function createSchedulingService(dependencies: SchedulingDependencies) {
         prisma.appointment.count({ where }),
       ]);
       return { items, page: query.page, pageSize: query.pageSize, totalItems };
+    },
+    async listAdminAppointments(query: AdminGlobalAppointmentQuery) {
+      const prisma = dependencies.getPrismaClient();
+      const searchFilter: Prisma.AppointmentWhereInput | undefined = query.search
+        ? {
+            OR: [
+              {
+                workOrder: {
+                  serviceNameSnapshot: { contains: query.search, mode: "insensitive" },
+                },
+              },
+              {
+                workOrder: {
+                  customer: {
+                    user: {
+                      OR: [
+                        { firstName: { contains: query.search, mode: "insensitive" } },
+                        { lastName: { contains: query.search, mode: "insensitive" } },
+                        { email: { contains: query.search, mode: "insensitive" } },
+                      ],
+                    },
+                  },
+                },
+              },
+              {
+                technician: {
+                  user: {
+                    OR: [
+                      { firstName: { contains: query.search, mode: "insensitive" } },
+                      { lastName: { contains: query.search, mode: "insensitive" } },
+                      { email: { contains: query.search, mode: "insensitive" } },
+                    ],
+                  },
+                },
+              },
+            ],
+          }
+        : undefined;
+
+      const dateFilter: Prisma.AppointmentWhereInput | undefined = query.date
+        ? {
+            startsAt: {
+              gte: new Date(`${query.date}T00:00:00.000Z`),
+              lt: new Date(
+                new Date(`${query.date}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1_000,
+              ),
+            },
+          }
+        : undefined;
+
+      const where: Prisma.AppointmentWhereInput = {
+        workOrder: { deletedAt: null },
+        ...(query.status ? { status: query.status } : {}),
+        ...(dateFilter ?? {}),
+        ...(searchFilter ?? {}),
+      };
+
+      const baseWhere: Prisma.AppointmentWhereInput = { workOrder: { deletedAt: null } };
+
+      const [
+        items,
+        totalItems,
+        totalAll,
+        scheduledCount,
+        confirmedCount,
+        inProgressCount,
+        completedCount,
+        cancelledCount,
+      ] = await Promise.all([
+        prisma.appointment.findMany({
+          where,
+          select: adminAppointmentDetailSelect,
+          orderBy: [{ startsAt: query.sortOrder }, { id: "asc" }],
+          skip: (query.page - 1) * query.pageSize,
+          take: query.pageSize,
+        }),
+        prisma.appointment.count({ where }),
+        prisma.appointment.count({ where: baseWhere }),
+        prisma.appointment.count({ where: { ...baseWhere, status: "SCHEDULED" } }),
+        prisma.appointment.count({ where: { ...baseWhere, status: "CONFIRMED" } }),
+        prisma.appointment.count({ where: { ...baseWhere, status: "IN_PROGRESS" } }),
+        prisma.appointment.count({ where: { ...baseWhere, status: "COMPLETED" } }),
+        prisma.appointment.count({ where: { ...baseWhere, status: "CANCELLED" } }),
+      ]);
+
+      return {
+        items,
+        page: query.page,
+        pageSize: query.pageSize,
+        totalItems,
+        summary: {
+          total: totalAll,
+          scheduled: scheduledCount,
+          confirmed: confirmedCount,
+          inProgress: inProgressCount,
+          completed: completedCount,
+          cancelled: cancelledCount,
+        },
+      };
+    },
+    async listEligibleAssignmentsForAppointment() {
+      const prisma = dependencies.getPrismaClient();
+      return prisma.assignment.findMany({
+        where: {
+          status: "ACCEPTED",
+          workOrder: {
+            deletedAt: null,
+            status: { in: [...schedulableWorkOrderStatuses] },
+          },
+          technician: {
+            deletedAt: null,
+            user: { is: { role: "TECHNICIAN", status: "ACTIVE", deletedAt: null } },
+          },
+        },
+        select: {
+          id: true,
+          workOrderId: true,
+          technicianProfileId: true,
+          assignedAt: true,
+          respondedAt: true,
+          workOrder: {
+            select: {
+              id: true,
+              serviceNameSnapshot: true,
+              status: true,
+              addressSnapshot: true,
+              customer: {
+                select: {
+                  user: { select: { firstName: true, lastName: true, email: true } },
+                },
+              },
+            },
+          },
+          technician: {
+            select: {
+              id: true,
+              isAvailable: true,
+              user: { select: { firstName: true, lastName: true, email: true } },
+            },
+          },
+        },
+        orderBy: [{ respondedAt: "desc" }, { assignedAt: "desc" }],
+        take: 100,
+      });
+    },
+    async cancelAppointment(
+      appointmentId: string,
+      adminUserId: string,
+      input: CancelAppointmentInput,
+      auditContext?: AuditContext,
+    ) {
+      const prisma = dependencies.getPrismaClient();
+      const outcome = await withSerializableRetry(prisma, async (transaction) => {
+        const current = await transaction.appointment.findFirst({
+          where: { id: appointmentId },
+          select: {
+            id: true,
+            workOrderId: true,
+            technicianProfileId: true,
+            status: true,
+            workOrder: { select: { deletedAt: true } },
+          },
+        });
+        if (!current || current.workOrder.deletedAt !== null) {
+          throw notFound("appointment");
+        }
+        if (
+          !reschedulableAppointmentStatuses.includes(
+            current.status as (typeof reschedulableAppointmentStatuses)[number],
+          )
+        ) {
+          throw conflict(
+            "Only scheduled or confirmed appointments can be cancelled.",
+            "INVALID_APPOINTMENT_TRANSITION",
+          );
+        }
+
+        const now = new Date();
+        const reason = input.reason ?? "Appointment cancelled by administrator.";
+        const updated = await transaction.appointment.updateMany({
+          where: {
+            id: appointmentId,
+            status: { in: [...reschedulableAppointmentStatuses] },
+          },
+          data: {
+            status: "CANCELLED",
+            cancelledAt: now,
+            cancellationReason: reason,
+          },
+        });
+        if (updated.count !== 1) {
+          throw conflict("The appointment changed concurrently.", "APPOINTMENT_CONFLICT");
+        }
+        const appointment = await transaction.appointment.findUnique({
+          where: { id: appointmentId },
+          select: adminAppointmentDetailSelect,
+        });
+        if (!appointment) throw notFound("appointment");
+        return { appointment, current, reason };
+      });
+
+      const actorId = auditContext?.actorId ?? adminUserId;
+      await auditLogger.log(
+        {
+          actorId,
+          action: "APPOINTMENT_CANCELLED",
+          entityType: "Appointment",
+          entityId: appointmentId,
+          metadata: {
+            workOrderId: outcome.current.workOrderId,
+            previousStatus: outcome.current.status,
+            newStatus: "CANCELLED",
+            reason: outcome.reason,
+          },
+          requestId: auditContext?.requestId ?? null,
+          ipAddress: auditContext?.ipAddress ?? null,
+        },
+        prisma,
+      );
+
+      const [techUserId, customerUserId] = await Promise.all([
+        resolveTechnicianUserId(prisma, outcome.current.technicianProfileId),
+        resolveWorkOrderCustomerUserId(prisma, outcome.current.workOrderId),
+      ]);
+      for (const recipientId of [techUserId, customerUserId]) {
+        if (!recipientId) continue;
+        await notificationWriter.notify(
+          {
+            userId: recipientId,
+            type: "APPOINTMENT",
+            title: "Appointment cancelled",
+            body: "A scheduled service appointment has been cancelled by an administrator.",
+            eventKey: `APPOINTMENT_CANCELLED:${appointmentId}`,
+            data: {
+              workOrderId: outcome.current.workOrderId,
+              appointmentId,
+            },
+          },
+          prisma,
+        );
+      }
+
+      return outcome.appointment;
     },
   };
 }

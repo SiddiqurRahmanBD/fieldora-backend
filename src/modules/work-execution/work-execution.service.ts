@@ -87,6 +87,8 @@ const executionWorkOrderSelect = {
   serviceRequestId: true,
   customerId: true,
   serviceNameSnapshot: true,
+  agreedPrice: true,
+  currency: true,
   addressSnapshot: true,
   priority: true,
   status: true,
@@ -96,6 +98,27 @@ const executionWorkOrderSelect = {
   completedAt: true,
   cancelledAt: true,
   createdAt: true,
+  customer: {
+    select: {
+      id: true,
+      user: { select: { id: true, firstName: true, lastName: true, email: true } },
+    },
+  },
+  invoice: {
+    select: {
+      id: true,
+      invoiceNumber: true,
+      status: true,
+      subtotal: true,
+      tax: true,
+      discountAmount: true,
+      total: true,
+      currency: true,
+      issuedAt: true,
+      dueAt: true,
+      paidAt: true,
+    },
+  },
   assignments: {
     select: {
       id: true,
@@ -104,6 +127,14 @@ const executionWorkOrderSelect = {
       assignedAt: true,
       respondedAt: true,
       completedAt: true,
+      endedAt: true,
+      notes: true,
+      technician: {
+        select: {
+          id: true,
+          user: { select: { id: true, firstName: true, lastName: true, email: true } },
+        },
+      },
     },
     orderBy: { assignedAt: "desc" },
   },
@@ -787,7 +818,12 @@ export function createWorkExecutionService(dependencies: WorkExecutionDependenci
         deletedAt: null,
         ...(query.status ? { status: query.status } : {}),
         ...(query.search
-          ? { workOrderNumber: { contains: query.search, mode: "insensitive" } }
+          ? {
+              OR: [
+                { serviceNameSnapshot: { contains: query.search, mode: "insensitive" } },
+                { workOrderNumber: { contains: query.search, mode: "insensitive" } },
+              ],
+            }
           : {}),
       };
       const [items, totalItems] = await Promise.all([

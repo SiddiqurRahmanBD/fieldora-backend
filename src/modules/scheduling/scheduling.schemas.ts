@@ -47,6 +47,12 @@ export const appointmentIdParamsSchema = z.object({ appointmentId: uuidSchema })
 export const technicianProfileIdParamsSchema = z
   .object({ technicianProfileId: uuidSchema })
   .strict();
+export const technicianAvailabilityParamsSchema = z
+  .object({
+    technicianProfileId: uuidSchema,
+    availabilityId: uuidSchema,
+  })
+  .strict();
 
 export const technicianDiscoveryQuerySchema = z
   .object({
@@ -87,6 +93,11 @@ export const createAssignmentSchema = z
   .strict();
 
 export const reassignAssignmentSchema = createAssignmentSchema;
+export const unassignAssignmentSchema = z
+  .object({ note: z.string().trim().min(1).max(2_000).optional() })
+  .strict()
+  .optional()
+  .default({});
 export const emptySchedulingBodySchema = z.object({}).strict().optional().default({});
 export const cancelWorkOrderSchema = z
   .object({ note: z.string().trim().min(1).max(2_000).optional() })
@@ -147,6 +158,28 @@ export const adminAppointmentQuerySchema = z
     sortOrder: z.enum(["asc", "desc"]).default("asc"),
   })
   .strict();
+
+export const adminGlobalAppointmentQuerySchema = z
+  .object({
+    page: pageSchema,
+    pageSize: pageSizeSchema,
+    status: z.nativeEnum(AppointmentStatus).optional(),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format.")
+      .optional(),
+    search: z.string().trim().max(160).optional(),
+    sortOrder: z.enum(["asc", "desc"]).default("desc"),
+  })
+  .strict();
+
+export const cancelAppointmentSchema = z
+  .object({
+    reason: z.string().trim().min(1).max(2_000).optional(),
+  })
+  .strict()
+  .optional()
+  .default({});
 
 export const assignableWorkOrderStatusSchema = z.enum([
   WorkOrderStatus.APPROVED,

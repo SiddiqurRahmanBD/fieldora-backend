@@ -6,8 +6,10 @@ import { extractAuditContext } from "../audit/audit.service.js";
 import type {
   adminAppointmentQuerySchema,
   adminAssignmentQuerySchema,
+  adminGlobalAppointmentQuerySchema,
   appointmentIdParamsSchema,
   assignmentIdParamsSchema,
+  cancelAppointmentSchema,
   cancelWorkOrderSchema,
   createAppointmentSchema,
   createAssignmentSchema,
@@ -15,8 +17,11 @@ import type {
   rescheduleAppointmentSchema,
   technicianAppointmentQuerySchema,
   technicianAssignmentQuerySchema,
+  technicianAvailabilityParamsSchema,
+  technicianAvailabilitySchema,
   technicianDiscoveryQuerySchema,
   technicianProfileIdParamsSchema,
+  unassignAssignmentSchema,
   workOrderIdParamsSchema,
 } from "./scheduling.schemas.js";
 import { schedulingService } from "./scheduling.service.js";
@@ -49,6 +54,10 @@ type CancelWorkOrderValidation = ValidationMiddleware<{
 type ReassignValidation = ValidationMiddleware<{
   params: typeof assignmentIdParamsSchema;
   body: typeof reassignAssignmentSchema;
+}>;
+type UnassignValidation = ValidationMiddleware<{
+  params: typeof assignmentIdParamsSchema;
+  body: typeof unassignAssignmentSchema;
 }>;
 type CreateAppointmentValidation = ValidationMiddleware<{
   params: typeof workOrderIdParamsSchema;
@@ -93,6 +102,54 @@ export function createTechnicianAvailabilityController(
       "Technician availability retrieved successfully.",
       await schedulingService.getTechnicianAvailability(technicianProfileId),
     );
+  };
+}
+
+export function createTechnicianAvailabilityCreateController(
+  validation: ValidationMiddleware<{
+    params: typeof technicianProfileIdParamsSchema;
+    body: typeof technicianAvailabilitySchema;
+  }>,
+  service: Pick<typeof schedulingService, "createTechnicianAvailability"> = schedulingService,
+): RequestHandler {
+  return async (request, response) => {
+    const { params, body } = validation.getData(request);
+    const created = await service.createTechnicianAvailability(params.technicianProfileId, body);
+    sendCreated(response, "Technician availability created successfully.", created);
+  };
+}
+
+export function createTechnicianAvailabilityUpdateController(
+  validation: ValidationMiddleware<{
+    params: typeof technicianAvailabilityParamsSchema;
+    body: typeof technicianAvailabilitySchema;
+  }>,
+  service: Pick<typeof schedulingService, "updateTechnicianAvailability"> = schedulingService,
+): RequestHandler {
+  return async (request, response) => {
+    const { params, body } = validation.getData(request);
+    const updated = await service.updateTechnicianAvailability(
+      params.technicianProfileId,
+      params.availabilityId,
+      body,
+    );
+    sendSuccess(response, "Technician availability updated successfully.", updated);
+  };
+}
+
+export function createTechnicianAvailabilityDeleteController(
+  validation: ValidationMiddleware<{
+    params: typeof technicianAvailabilityParamsSchema;
+  }>,
+  service: Pick<typeof schedulingService, "deleteTechnicianAvailability"> = schedulingService,
+): RequestHandler {
+  return async (request, response) => {
+    const { params } = validation.getData(request);
+    const result = await service.deleteTechnicianAvailability(
+      params.technicianProfileId,
+      params.availabilityId,
+    );
+    sendSuccess(response, "Technician availability removed successfully.", result);
   };
 }
 
@@ -144,6 +201,22 @@ export function createReassignController(validation: ReassignValidation): Reques
       response,
       "Technician assignment updated successfully.",
       await schedulingService.reassignAssignment(
+        params.assignmentId,
+        userId(request),
+        body,
+        extractAuditContext(request),
+      ),
+    );
+  };
+}
+
+export function createUnassignController(validation: UnassignValidation): RequestHandler {
+  return async (request, response) => {
+    const { params, body } = validation.getData(request);
+    sendSuccess(
+      response,
+      "Technician assignment removed successfully.",
+      await schedulingService.unassignAssignment(
         params.assignmentId,
         userId(request),
         body,
@@ -237,5 +310,52 @@ export function createMyAppointmentListController(
       validation.getData(request).query,
     );
     sendPaginated(response, "Your appointments retrieved successfully.", result.items, result);
+  };
+}
+
+export function createAdminGlobalAppointmentListController(
+  validation: ValidationMiddleware<{ query: typeof adminGlobalAppointmentQuerySchema }>,
+): RequestHandler {
+  return async (request, response) => {
+    const result = await schedulingService.listAdminAppointments(validation.getData(request).query);
+    const totalPages = result.totalItems === 0 ? 0 : Math.ceil(result.totalItems / result.pageSize);
+    sendSuccess(response, "Appointments retrieved successfully.", {
+      items: result.items,
+      summary: result.summary,
+      pagination: {
+        page: result.page,
+        pageSize: result.pageSize,
+        totalItems: result.totalItems,
+        totalPages,
+      },
+    });
+  };
+}
+
+export function createEligibleAssignmentsController(): RequestHandler {
+  return async (_request, response) => {
+    const items = await schedulingService.listEligibleAssignmentsForAppointment();
+    sendSuccess(response, "Eligible assignments retrieved successfully.", items);
+  };
+}
+
+export function createCancelAppointmentController(
+  validation: ValidationMiddleware<{
+    params: typeof appointmentIdParamsSchema;
+    body: typeof cancelAppointmentSchema;
+  }>,
+): RequestHandler {
+  return async (request, response) => {
+    const { params, body } = validation.getData(request);
+    sendSuccess(
+      response,
+      "Appointment cancelled successfully.",
+      await schedulingService.cancelAppointment(
+        params.appointmentId,
+        userId(request),
+        body,
+        extractAuditContext(request),
+      ),
+    );
   };
 }
