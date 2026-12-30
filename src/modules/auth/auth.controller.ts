@@ -5,6 +5,9 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { sendCreated, sendSuccess } from "../../shared/utils/api-response.js";
 import {
   type AuthenticatedUser,
+  type DemoLoginStatus,
+  demoLogin,
+  getDemoLoginStatus,
   googleLogin,
   type LoginResult,
   linkGoogleAccount,
@@ -14,8 +17,10 @@ import {
   type RegisteredCustomer,
   refreshSession,
   registerCustomer,
+  verifySession,
 } from "./auth.service.js";
 import { refreshCookieName, refreshCookieOptions } from "./cookie.js";
+import type { demoLoginSchema } from "./demo.schema.js";
 import type { googleLinkSchema, googleLoginSchema } from "./google.schema.js";
 import type { loginSchema } from "./login.schema.js";
 import type { registerCustomerSchema } from "./registration.schema.js";
@@ -38,6 +43,9 @@ type GoogleLinkService = (
   idToken: string,
 ) => Promise<{ user: AuthenticatedUser; linked: boolean }>;
 type RefreshService = (token: string) => Promise<RefreshedSession>;
+type VerifySessionService = (token: string) => Promise<AuthenticatedUser>;
+type DemoLoginService = (input: z.output<typeof demoLoginSchema>) => Promise<LoginResult>;
+type DemoStatusService = () => DemoLoginStatus;
 type LogoutService = (token: string | undefined) => Promise<void>;
 
 export function createRegisterCustomerController(
@@ -117,5 +125,41 @@ export function createLogoutController(service: LogoutService = logout): Request
     await service(typeof token === "string" ? token : undefined);
     response.clearCookie(refreshCookieName, refreshCookieOptions());
     sendSuccess(response, "Logout successful", {});
+  };
+}
+
+export function createSessionController(
+  service: VerifySessionService = verifySession,
+): RequestHandler {
+  return async (request, response) => {
+    const token = request.cookies?.[refreshCookieName];
+    if (typeof token !== "string" || token.length === 0) {
+      throw new AppError("Refresh token cookie is missing.", 401, "INVALID_REFRESH_TOKEN");
+    }
+    const user = await service(token);
+    sendSuccess(response, "Session is valid", { authenticated: true, user });
+  };
+}
+
+export function createDemoStatusController(
+  service: DemoStatusService = getDemoLoginStatus,
+): RequestHandler {
+  return async (_request, response) => {
+    sendSuccess(response, "Demo login status retrieved", service());
+  };
+}
+
+export function createDemoLoginController(
+  validation: ValidationMiddleware<{ body: typeof demoLoginSchema }>,
+  service: DemoLoginService = demoLogin,
+): RequestHandler {
+  return async (request, response) => {
+    const { body } = validation.getData(request);
+    const result = await service(body);
+    response.cookie(refreshCookieName, result.refreshToken, refreshCookieOptions());
+    sendSuccess(response, "Demo login successful", {
+      user: result.user,
+      accessToken: result.accessToken,
+    });
   };
 }

@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { PrismaClient, UserRole } from "@prisma/client";
+import { env } from "../../config/env.js";
 import { getPrismaClient } from "../../lib/prisma.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import type { DemoLoginInput } from "./demo.schema.js";
 import { type GoogleTokenVerifier, verifyGoogleIdToken } from "./google-token.js";
 import { generateToken, hashRefreshToken, verifyToken } from "./jwt.js";
 import type { LoginInput } from "./login.schema.js";
@@ -15,6 +17,15 @@ export interface AuthServiceDependencies {
   hashPassword: (password: string) => Promise<string>;
   verifyPassword: (passwordHash: string, password: string) => Promise<boolean>;
   verifyGoogleToken?: GoogleTokenVerifier;
+  demoConfig?: {
+    enabled: boolean;
+    emails: Record<UserRole, string | undefined>;
+  };
+}
+
+export interface DemoLoginStatus {
+  enabled: boolean;
+  roles: Record<UserRole, boolean>;
 }
 
 export interface RegisteredCustomer {
@@ -358,6 +369,105 @@ export function createAuthService(dependencies: AuthServiceDependencies) {
         data: { revokedAt: new Date() },
       });
     },
+    async verifySession(rawToken: string): Promise<AuthenticatedUser> {
+      const claims = await verifyToken(rawToken, "refresh").catch(() => {
+        throw invalidRefreshTokenError();
+      });
+      const prisma = dependencies.getPrismaClient();
+      const tokenHash = hashRefreshToken(rawToken);
+      const storedToken = await prisma.refreshToken.findUnique({
+        where: { tokenHash },
+        select: { id: true, userId: true, expiresAt: true, revokedAt: true },
+      });
+      const now = new Date();
+      if (
+        !storedToken ||
+        storedToken.userId !== claims.subject ||
+        storedToken.revokedAt ||
+        storedToken.expiresAt <= now
+      ) {
+        throw invalidRefreshTokenError();
+      }
+      const activeUser = await prisma.user.findUnique({
+        where: { id: claims.subject },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          role: true,
+          status: true,
+          deletedAt: true,
+        },
+      });
+      if (!activeUser || activeUser.status !== "ACTIVE" || activeUser.deletedAt !== null) {
+        throw invalidRefreshTokenError();
+      }
+      return safeAuthenticatedUser(activeUser);
+    },
+    getDemoLoginStatus(): DemoLoginStatus {
+      const config = dependencies.demoConfig ?? defaultDemoConfig();
+      return {
+        enabled: config.enabled,
+        roles: {
+          ADMIN: Boolean(config.enabled && config.emails.ADMIN),
+          TECHNICIAN: Boolean(config.enabled && config.emails.TECHNICIAN),
+          CUSTOMER: Boolean(config.enabled && config.emails.CUSTOMER),
+        },
+      };
+    },
+    async demoLogin(input: DemoLoginInput): Promise<LoginResult> {
+      const config = dependencies.demoConfig ?? defaultDemoConfig();
+      if (!config.enabled) {
+        throw new AppError("Demo login is disabled.", 403, "DEMO_LOGIN_DISABLED");
+      }
+      const configuredEmail = config.emails[input.role]?.trim().toLowerCase();
+      if (!configuredEmail) {
+        throw new AppError(
+          `Demo account for ${input.role} is not configured.`,
+          404,
+          "DEMO_ACCOUNT_NOT_CONFIGURED",
+        );
+      }
+      const prisma = dependencies.getPrismaClient();
+      const user = await prisma.user.findFirst({
+        where: {
+          email: { equals: configuredEmail, mode: "insensitive" },
+          role: input.role,
+        },
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          role: true,
+          status: true,
+          deletedAt: true,
+        },
+      });
+      if (!user || user.status !== "ACTIVE" || user.deletedAt !== null) {
+        throw new AppError(
+          `Demo account for ${input.role} is not available.`,
+          404,
+          "DEMO_ACCOUNT_NOT_AVAILABLE",
+        );
+      }
+      return issueSession(prisma, safeAuthenticatedUser(user));
+    },
+  };
+}
+
+function defaultDemoConfig(): {
+  enabled: boolean;
+  emails: Record<UserRole, string | undefined>;
+} {
+  return {
+    enabled: env.DEMO_LOGIN_ENABLED,
+    emails: {
+      ADMIN: env.SEED_ADMIN_EMAIL,
+      TECHNICIAN: env.SEED_TECHNICIAN_EMAIL,
+      CUSTOMER: env.SEED_CUSTOMER_EMAIL,
+    },
   };
 }
 
@@ -408,4 +518,7 @@ export const login = authService.login;
 export const googleLogin = authService.googleLogin;
 export const linkGoogleAccount = authService.linkGoogleAccount;
 export const refreshSession = authService.refresh;
+export const verifySession = authService.verifySession;
+export const getDemoLoginStatus = authService.getDemoLoginStatus;
+export const demoLogin = authService.demoLogin;
 export const logout = authService.logout;

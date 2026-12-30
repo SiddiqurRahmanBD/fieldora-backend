@@ -12,6 +12,7 @@ import {
   createUpstashRateLimitStore,
   rateLimitPolicies,
   resolveClientIp,
+  resolveDemoLoginRateLimitPolicy,
   resolveRequiredClientIp,
   userAndIpKey,
 } from "../dist/middleware/rate-limit.js";
@@ -110,6 +111,24 @@ test("configured limit allows requests up to the limit and returns standard 429 
   });
 });
 
+test("demoLogin policy uses relaxed limit only in development and strict limit in production/test", () => {
+  assert.deepEqual(resolveDemoLoginRateLimitPolicy("development"), {
+    name: "demo-login",
+    limit: 60,
+    windowMs: 15 * 60_000,
+  });
+  assert.deepEqual(resolveDemoLoginRateLimitPolicy("test"), {
+    name: "demo-login",
+    limit: 10,
+    windowMs: 15 * 60_000,
+  });
+  assert.deepEqual(resolveDemoLoginRateLimitPolicy("production"), {
+    name: "demo-login",
+    limit: 10,
+    windowMs: 15 * 60_000,
+  });
+});
+
 test("endpoint policy buckets are separate for the same IP", async () => {
   const store = createInMemoryRateLimitStore();
   const first = createRateLimitMiddleware(
@@ -137,6 +156,7 @@ test("initial endpoint policies match the documented production defaults", () =>
     ),
     {
       login: [10, 15 * 60_000],
+      demoLogin: [10, 15 * 60_000],
       registration: [5, 60 * 60_000],
       googleLogin: [10, 15 * 60_000],
       refresh: [30, 15 * 60_000],

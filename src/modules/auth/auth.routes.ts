@@ -1,4 +1,5 @@
 import { type RequestHandler, Router } from "express";
+import { env } from "../../config/env.js";
 import { authenticate } from "../../middleware/authenticate.js";
 import {
   clientIpKey,
@@ -6,17 +7,23 @@ import {
   type RateLimitStore,
   rateLimitPolicies,
   rateLimitStore,
+  resolveDemoLoginRateLimitPolicy,
+  resolveSessionRateLimitPolicy,
   userAndIpKey,
 } from "../../middleware/rate-limit.js";
 import { validate } from "../../middleware/validate.js";
 import {
+  createDemoLoginController,
+  createDemoStatusController,
   createGoogleLinkController,
   createGoogleLoginController,
   createLoginController,
   createLogoutController,
   createRefreshController,
   createRegisterCustomerController,
+  createSessionController,
 } from "./auth.controller.js";
+import { demoLoginSchema } from "./demo.schema.js";
 import { googleLinkSchema, googleLoginSchema } from "./google.schema.js";
 import { loginSchema } from "./login.schema.js";
 import { registerCustomerSchema } from "./registration.schema.js";
@@ -29,9 +36,15 @@ export function createAuthRoutes(
   const authenticated = dependencies.authenticateMiddleware ?? authenticate;
   const registrationValidation = validate({ body: registerCustomerSchema });
   const loginValidation = validate({ body: loginSchema });
+  const demoLoginValidation = validate({ body: demoLoginSchema });
   const googleLoginValidation = validate({ body: googleLoginSchema });
   const googleLinkValidation = validate({ body: googleLinkSchema });
   const loginRateLimit = createRateLimitMiddleware(store, rateLimitPolicies.login, clientIpKey);
+  const demoLoginRateLimit = createRateLimitMiddleware(
+    store,
+    resolveDemoLoginRateLimitPolicy(env.NODE_ENV),
+    clientIpKey,
+  );
   const registrationRateLimit = createRateLimitMiddleware(
     store,
     rateLimitPolicies.registration,
@@ -42,6 +55,11 @@ export function createAuthRoutes(
     rateLimitPolicies.googleLogin,
     clientIpKey,
   );
+  const sessionRateLimit = createRateLimitMiddleware(
+    store,
+    resolveSessionRateLimitPolicy(env.NODE_ENV),
+    clientIpKey,
+  );
   const refreshRateLimit = createRateLimitMiddleware(store, rateLimitPolicies.refresh, clientIpKey);
   const googleLinkRateLimit = createRateLimitMiddleware(
     store,
@@ -49,6 +67,14 @@ export function createAuthRoutes(
     userAndIpKey,
   );
 
+  routes.get("/session", sessionRateLimit, createSessionController());
+  routes.get("/demo-status", createDemoStatusController());
+  routes.post(
+    "/demo-login",
+    demoLoginRateLimit,
+    demoLoginValidation,
+    createDemoLoginController(demoLoginValidation),
+  );
   routes.post("/login", loginRateLimit, loginValidation, createLoginController(loginValidation));
   routes.post(
     "/google",

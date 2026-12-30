@@ -22,11 +22,49 @@ export interface RateLimitStore {
   limit(policy: RateLimitPolicy, key: string): Promise<RateLimitResult>;
 }
 
+const PRODUCTION_DEMO_LOGIN_LIMIT = 10;
+const DEVELOPMENT_DEMO_LOGIN_LIMIT = 60;
+const PRODUCTION_SESSION_LIMIT = 120;
+const DEVELOPMENT_SESSION_LIMIT = 300;
+const PRODUCTION_REFRESH_LIMIT = 30;
+const DEVELOPMENT_REFRESH_LIMIT = 120;
+
+export function resolveDemoLoginRateLimitPolicy(
+  nodeEnv: "development" | "test" | "production",
+): RateLimitPolicy {
+  return {
+    name: "demo-login",
+    limit: nodeEnv === "development" ? DEVELOPMENT_DEMO_LOGIN_LIMIT : PRODUCTION_DEMO_LOGIN_LIMIT,
+    windowMs: 15 * 60_000,
+  };
+}
+
+export function resolveSessionRateLimitPolicy(
+  nodeEnv: "development" | "test" | "production",
+): RateLimitPolicy {
+  return {
+    name: "session",
+    limit: nodeEnv === "development" ? DEVELOPMENT_SESSION_LIMIT : PRODUCTION_SESSION_LIMIT,
+    windowMs: 15 * 60_000,
+  };
+}
+
+export function resolveRefreshRateLimitPolicy(
+  nodeEnv: "development" | "test" | "production",
+): RateLimitPolicy {
+  return {
+    name: "refresh",
+    limit: nodeEnv === "development" ? DEVELOPMENT_REFRESH_LIMIT : PRODUCTION_REFRESH_LIMIT,
+    windowMs: 15 * 60_000,
+  };
+}
+
 const policies = {
   login: { name: "login", limit: 10, windowMs: 15 * 60_000 },
+  demoLogin: { name: "demo-login", limit: PRODUCTION_DEMO_LOGIN_LIMIT, windowMs: 15 * 60_000 },
   registration: { name: "registration", limit: 5, windowMs: 60 * 60_000 },
   googleLogin: { name: "google-login", limit: 10, windowMs: 15 * 60_000 },
-  refresh: { name: "refresh", limit: 30, windowMs: 15 * 60_000 },
+  refresh: { name: "refresh", limit: PRODUCTION_REFRESH_LIMIT, windowMs: 15 * 60_000 },
   passwordChange: { name: "password-change", limit: 5, windowMs: 15 * 60_000 },
   googleLink: { name: "google-link", limit: 5, windowMs: 15 * 60_000 },
   general: { name: "general-api", limit: 300, windowMs: 15 * 60_000 },
