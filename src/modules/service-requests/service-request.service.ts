@@ -196,6 +196,8 @@ async function withSerializableRetry<T>(
     try {
       return await prisma.$transaction(operation, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        maxWait: 10_000,
+        timeout: 20_000,
       });
     } catch (error) {
       if (!isPrismaCode(error, "P2034")) throw error;
@@ -454,26 +456,28 @@ export function createServiceRequestService(dependencies: ServiceRequestDependen
               },
               select: workOrderSummarySelect,
             });
-            await transaction.serviceRequestStatusHistory.create({
-              data: {
-                serviceRequestId: request.id,
-                fromStatus: "REQUESTED",
-                toStatus: "APPROVED",
-                changedById: adminUserId,
-                note: "Approved by administrator.",
-              },
-              select: { id: true },
-            });
-            await transaction.workOrderStatusHistory.create({
-              data: {
-                workOrderId: createdWorkOrder.id,
-                fromStatus: null,
-                toStatus: "APPROVED",
-                changedById: adminUserId,
-                note: "Work order created from approved service request.",
-              },
-              select: { id: true },
-            });
+            await Promise.all([
+              transaction.serviceRequestStatusHistory.create({
+                data: {
+                  serviceRequestId: request.id,
+                  fromStatus: "REQUESTED",
+                  toStatus: "APPROVED",
+                  changedById: adminUserId,
+                  note: "Approved by administrator.",
+                },
+                select: { id: true },
+              }),
+              transaction.workOrderStatusHistory.create({
+                data: {
+                  workOrderId: createdWorkOrder.id,
+                  fromStatus: null,
+                  toStatus: "APPROVED",
+                  changedById: adminUserId,
+                  note: "Work order created from approved service request.",
+                },
+                select: { id: true },
+              }),
+            ]);
             return { workOrder: createdWorkOrder, customerProfileId: request.customerId };
           },
         );
